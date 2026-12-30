@@ -150,10 +150,7 @@ function ContextBar({ threadId }: { threadId: string }) {
   const firstInput = info?.firstInput;
   const segments = buckets.filter((bucket) => PRIMARY_BUCKETS.includes(bucket.name) || bucket.percent >= 0.1);
   const missing = PRIMARY_BUCKETS.filter((name) => !buckets.some((bucket) => bucket.name === name));
-  const legend = [
-    ...segments.map((bucket) => ({ name: bucket.name, bucket })),
-    ...missing.map((name) => ({ name, bucket: undefined })),
-  ];
+  const missingLabels = missing.map((name) => metaFor(name).label.toLowerCase()).join(", ");
   const segmentOrder = new Map(segments.map((bucket, index) => [bucket.name, index]));
   const detailBuckets = visibleBuckets(sourceBuckets).sort((left, right) => (
     (segmentOrder.get(compactName(left.name)) ?? segments.length) -
@@ -224,43 +221,26 @@ function ContextBar({ threadId }: { threadId: string }) {
           </span>
           {markerLabel === null ? null : (
             <span title={markerLabel}
-              className="absolute inset-y-[1px] z-10 w-0.5 -translate-x-1/2 rounded-full bg-[#d9433d]"
-              style={{ left: `${SMART_ZONE_PERCENT}%` }} />
+              style={{
+                position: "absolute", top: -1, bottom: -1, left: `${SMART_ZONE_PERCENT}%`,
+                width: 2, transform: "translateX(-50%)", zIndex: 10, borderRadius: 9999,
+                backgroundColor: "#d9433d",
+              }} />
           )}
         </span>
         {!expanded && segments.length > 0 ? (
-          <span className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-            {legend.map(({ name, bucket }) => {
-              const meta = metaFor(name, bucket?.label);
+          <span className="flex items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground">
+            {segments.map((bucket) => {
+              const meta = metaFor(bucket.name, bucket.label);
               return (
-                <span key={name} className="inline-flex items-center gap-1"
-                  title={bucket ? `${meta.detail ?? meta.label} · ${exactTokens.format(bucket.tokens)} tokens · ${formatPercent(bucket.percent)}` : "Category data unavailable"}>
-                  {bucket ? <ColorDot color={meta.color} /> : null}
+                <span key={bucket.name} className="inline-flex shrink-0 items-center gap-1"
+                  title={`${meta.detail ?? meta.label} · ${exactTokens.format(bucket.tokens)} tokens · ${formatPercent(bucket.percent)}`}>
+                  <ColorDot color={meta.color} />
                   <span className="text-[11px] lowercase">{meta.label}</span>
-                  <span className="tabular-nums">{bucket ? compactTokens.format(bucket.tokens) : "–"}</span>
+                  <span className="tabular-nums">{compactTokens.format(bucket.tokens)}</span>
                 </span>
               );
             })}
-          </span>
-        ) : null}
-        {!expanded && showHistory ? (
-          <span className="flex w-full flex-col gap-1">
-            <span aria-hidden="true" className="flex h-1 w-full overflow-hidden rounded-full bg-border">
-              {history.map(({ name, percent }) => (
-                <span key={name} className="shrink-0" title={metaFor(name).label}
-                  style={{ width: `${percent}%`, backgroundColor: metaFor(name).color }} />
-              ))}
-            </span>
-            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-muted-foreground">
-              <span className="text-[11px] font-medium lowercase" title="Shares of recorded text in BB">History</span>
-              {history.map(({ name, percent }) => (
-                <span key={name} className="inline-flex items-center gap-1">
-                  <ColorDot color={metaFor(name).color} />
-                  <span className="text-[11px] lowercase">{metaFor(name).label}</span>
-                  <span className="tabular-nums">{formatCompactPercent(percent)}</span>
-                </span>
-              ))}
-            </span>
           </span>
         ) : null}
       </button>
@@ -292,6 +272,7 @@ function ContextBar({ threadId }: { threadId: string }) {
               </dl>
             </>
           ) : <p>Category breakdown unavailable</p>}
+          {hasUsage && missing.length > 0 ? <p>Unavailable: {missingLabels}</p> : null}
           {firstInput ? (
             <details className="mt-1 border-t border-border pt-1.5">
               <summary className="cursor-pointer">

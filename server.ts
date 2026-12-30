@@ -691,6 +691,16 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
+  function historyToBuckets(
+    history: ContextWindowInfo["history"],
+    info: ContextWindowInfo,
+  ): ContextBucket[] {
+    return history.flatMap(({ name, percent }) => {
+      const tokens = Math.round(info.usedTokens * percent / 100);
+      return tokens > 0 ? [{ name, tokens, percent: tokens / info.windowTokens * 100 }] : [];
+    });
+  }
+
   async function loadThread(threadId: string): Promise<ContextWindowInfo> {
     const contextResult = await bb.sdk.threads.context({ threadId }).catch((cause: unknown) => {
       bb.log.warn(`thread context lookup failed for ${threadId}: ${String(cause)}`);
@@ -757,7 +767,16 @@ export default async function plugin(bb: BbPluginApi) {
     info = reconcile(info);
     if (info.buckets.length === 0) {
       try {
-        info = { ...info, history: await recentHistory(threadId) };
+        const history = await recentHistory(threadId);
+        if (info.found && info.usedTokens > 0 && history.length > 0) {
+          info = reconcile({
+            ...info,
+            buckets: historyToBuckets(history, info),
+            attribution: "estimated",
+          });
+        } else {
+          info = { ...info, history };
+        }
       } catch (cause) {
         bb.log.warn(`thread history lookup failed for ${threadId}: ${String(cause)}`);
       }

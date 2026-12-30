@@ -64,10 +64,11 @@ assert.deepEqual(first, second);
 assert.equal(calls, 1);
 assert.equal(first.found, true);
 assert.equal(first.usageEstimated, true);
-assert.deepEqual(first.buckets, []);
-assert.ok(first.history.some(({ name }) => name === "mcp_outputs"));
-assert.ok(first.history.some(({ name }) => name === "skills"));
-assert.ok(Math.abs(first.history.reduce((sum, entry) => sum + entry.percent, 0) - 100) < 1e-9);
+assert.equal(first.attribution, "estimated");
+assert.ok(first.buckets.some(({ name }) => name === "mcp_outputs"));
+assert.ok(first.buckets.some(({ name }) => name === "skills"));
+assert.ok(Math.abs(first.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0) - 3600) <= 1);
+assert.deepEqual(first.history, []);
 
 context = async () => ({ usage: null });
 events = async () => [];

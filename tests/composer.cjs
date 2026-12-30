@@ -56,10 +56,12 @@ assert.ok(roundDown.some(node => node.props.children === "142K"));
 assert.ok(roundDown.some(node => node.props.children === "29%"));
 assert.ok(usage.some(node => node.props.title?.includes("142,500 of 475,000 tokens")));
 assert.equal(tick(usage).props.title, "Smart zone · 50% · 237,500");
-assert.match(tick(usage).props.className, /rounded-full bg-\[#d9433d\]/);
-assert.doesNotMatch(tick(usage).props.className, /ring-|border-/);
-assert.ok(tick(usage).props.className.includes("inset-y-[1px]"));
-assert.ok(tick(usage).props.className.includes("w-0.5"));
+assert.equal(tick(usage).props.style.position, "absolute");
+assert.equal(tick(usage).props.style.width, 2);
+assert.equal(tick(usage).props.style.transform, "translateX(-50%)");
+assert.equal(tick(usage).props.style.zIndex, 10);
+assert.equal(tick(usage).props.style.backgroundColor, "#d9433d");
+assert.equal(tick(usage).props.style.left, "50%");
 assert.ok(usage.find(n => n.props.className?.includes("py-[3px]")));
 assert.equal(tick(render({ ...base, windowTokens: 100000 })).props.title, "Smart zone · 50% · 50,000");
 assert.equal(tick(render({ ...base, found: false })), undefined);
@@ -75,10 +77,13 @@ const fallback = render({
   ],
 });
 const tracks = fallback.filter(n => n.props.className?.includes("rounded-full bg-border"));
-assert.equal(tracks.length, 2);
+assert.equal(tracks.length, 1);
 assert.deepEqual(labels(tracks[0]), []);
-const history = tracks[1].props.children;
-assert.deepEqual(Array.from(history, n => [n.props.title, n.props.style.width]),
-  [["Outputs", "50%"], ["MCP", "40%"], ["Chat", "10%"]]);
-assert.ok(fallback.find(n => n.props.title === "Shares of recorded text in BB"));
-console.log("Passed: legend/segment order, colors, 50% geometry, overfull and small windows, separate history shares");
+const fallbackExpanded = render({
+  ...base, buckets: [], history: [
+    { name: "mcp_calls", percent: 25 },
+    { name: "tool_results", percent: 50 },
+  ],
+}, true);
+assert.ok(fallbackExpanded.find(n => n.props.children === "Recent history · share of recorded text"));
+console.log("Passed: legend/segment order, colors, 50% geometry, overfull and small windows, single track");

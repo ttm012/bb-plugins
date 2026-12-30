@@ -20,8 +20,7 @@ Open an existing BB thread and look above the composer. Click the meter for exac
 
 - The left side shows fill and tokens used. The right side shows the window size.
 - The red mark sits at **50%** of the window. It is a visual guide; model limits and compaction thresholds come from the provider.
-- With category data, the colored segments and labels run in the same order, largest first. Every segment is a share of the full window.
-- When there are **two lines**, the upper line is the model’s context usage. The lower **History** line is the distribution of recent text recorded by BB. You may see this with Devin or Pi when only the overall window usage is available.
+- With category data, the colored segments and labels run in the same order, largest first. Every segment is a share of the full window. When BB has no category breakdown for a provider, the meter estimates categories from thread events; categories with no data are listed as unavailable in the expanded view.
 - **First request** appears in the expanded view when the first input count and a matching local Codex or Agentastic log are available. It shows how a thread can start with thousands of tokens before any tool results arrive.
 
 ### Categories
@@ -36,7 +35,7 @@ Open an existing BB thread and look above the composer. Click the meter for exac
 
 BB’s context telemetry provides the overall token count and window capacity. When the provider supplies matching categories, the meter uses them. For Codex, Agentastic, and Mistral Vibe, matching logs on the BB server machine can provide an estimated breakdown. The optional [`cw-inspect` CLI](https://github.com/androidZzT/context-window-inspector) can fill in missing usage for supported Codex-style logs and supply cache details. To use a nondefault Codex session directory, set `CONTEXT_BAR_CODEX_DIR` for the BB server.
 
-Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. For other providers, the History fallback groups up to 300 recent BB events and displays shares of recorded text. Missing telemetry appears as a status. The plugin returns aggregates and does not send prompt text or session files to another service.
+Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. When no provider breakdown or local log matches, the meter estimates categories from up to 300 recent BB thread events. Categories without data are listed as unavailable rather than shown as zero. The plugin returns aggregates and does not send prompt text or session files to another service.
 
 ## References
 

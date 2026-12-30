@@ -15,7 +15,7 @@ vm.runInNewContext(outputText, {
   exports: mod.exports,
   require(name) {
     if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
-    if (name === "react") return { useState: () => [states.shift(), () => {}], useEffect: () => {} };
+    if (name === "react") return { useState: () => [states.shift(), () => {}], useEffect: () => {}, useLayoutEffect: () => {}, useRef: () => ({ current: null }) };
     if (name === "@get-bb/plugin-sdk/app") return { definePluginApp: x => x, useComposer: () => ({}), useRpc: () => ({}) };
     throw Error(name);
   },
@@ -26,8 +26,8 @@ function flat(node) {
   if (!node || typeof node !== "object") return [];
   return [node, ...flat(node.props?.children)];
 }
-function render(info, expanded = false) {
-  states = [info, false, expanded];
+function render(info) {
+  states = [info, false, null];
   return flat(mod.exports.ContextBar({ threadId: "test" }));
 }
 const base = {
@@ -79,11 +79,4 @@ const fallback = render({
 const tracks = fallback.filter(n => n.props.className?.includes("rounded-full bg-border"));
 assert.equal(tracks.length, 1);
 assert.deepEqual(labels(tracks[0]), []);
-const fallbackExpanded = render({
-  ...base, buckets: [], history: [
-    { name: "mcp_calls", percent: 25 },
-    { name: "tool_results", percent: 50 },
-  ],
-}, true);
-assert.ok(fallbackExpanded.find(n => n.props.children === "Recent history · share of recorded text"));
 console.log("Passed: legend/segment order, colors, 50% geometry, overfull and small windows, single track");

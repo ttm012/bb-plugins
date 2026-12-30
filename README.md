@@ -14,14 +14,13 @@ Requires BB 0.52 and plugin SDK 0.6.343 or later.
 bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.1.0
 ```
 
-Open an existing BB thread and look above the composer. Click the meter for exact displayed token counts and a more precise breakdown. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
+Open an existing BB thread and look above the composer. Hover the meter for exact token counts and the per-category breakdown. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
 
 ## Read the meter
 
 - The left side shows fill and tokens used. The right side shows the window size.
 - The red mark sits at **50%** of the window. It is a visual guide; model limits and compaction thresholds come from the provider.
-- With category data, the colored segments and labels run in the same order, largest first. Every segment is a share of the full window. When BB has no category breakdown for a provider, the meter estimates categories from thread events; categories with no data are listed as unavailable in the expanded view.
-- **First request** appears in the expanded view when the first input count and a matching local Codex or Agentastic log are available. It shows how a thread can start with thousands of tokens before any tool results arrive.
+- With category data, the colored segments and labels run in the same order, largest first. Every segment is a share of the full window. When BB has no category breakdown for a provider, the meter estimates categories from thread events; categories with no data are simply not shown.
 
 ### Categories
 

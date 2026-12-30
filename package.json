@@ -1,7 +1,7 @@
 {
   "name": "bb-plugin-context-bar",
   "version": "0.1.0",
-  "description": "See how full a BB thread’s context window is and what fills it.",
+  "description": "Context meter above the BB composer: see how full a thread’s context window is and what fills it.",
   "license": "MIT AND LicenseRef-No-Claude",
   "type": "module",
   "repository": {
@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "Context Bar",
-    "description": "See how full a thread’s context window is and which prompts, tools, and results take up space.",
+    "description": "See how full a thread’s context window is and what fills it — prompt, skills, plugins, memory, MCP, tools, outputs, and chat. Reported by BB when available, estimated otherwise.",
     "branding": {
       "icon": "Gauge"
     },

@@ -1,7 +1,7 @@
 // BB context telemetry, augmented by matching local provider logs.
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -402,7 +402,7 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
   };
 }
 
-const REFRESH_MS = 15_000;
+const REFRESH_MS = 30_000;
 
 function toolKind(name: unknown, argumentsValue: unknown = "", server?: unknown) {
   if (
@@ -415,10 +415,7 @@ function toolKind(name: unknown, argumentsValue: unknown = "", server?: unknown)
   return /\bSKILL\.md\b/i.test(args) ? "skill" : "tool";
 }
 
-async function findRollout(
-  provider: keyof typeof SESSION_DIRS,
-  id: string,
-): Promise<string | null> {
+async function findRollout(id: string): Promise<string | null> {
   async function walk(dir: string): Promise<string | null> {
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
@@ -434,9 +431,11 @@ async function findRollout(
     }
     return null;
   }
-  for (const dir of SESSION_DIRS[provider]) {
-    const match = await walk(dir);
-    if (match !== null) return match;
+  for (const dirs of Object.values(SESSION_DIRS)) {
+    for (const dir of dirs) {
+      const match = await walk(dir);
+      if (match !== null) return match;
+    }
   }
   return null;
 }
@@ -517,6 +516,52 @@ export default async function plugin(bb: BbPluginApi) {
   const infoCache = new Map<string, { at: number; info: ContextWindowInfo }>();
   const inFlight = new Map<string, Promise<ContextWindowInfo>>();
 
+  const inspectorCache = new Map<string, { stamp: string; report: RawInspectorReport | null }>();
+  const rolloutCache = new Map<string, {
+    stamp: string;
+    usedTokens: number;
+    windowTokens: number;
+    result: Awaited<ReturnType<typeof readRolloutBreakdown>>;
+  }>();
+
+  const vibeCache = new Map<string, { stamp: string; split: { tool: number; messages: number } | null }>();
+  const historyCache = new Map<string, { seq: number | string; history: ContextWindowInfo["history"] }>();
+
+  async function vibeChunksStamp(sessionId: string): Promise<string | null> {
+    const dir = join(VIBE_SESSIONS_DIR, sessionId, "chunks");
+    try {
+      const files = await readdir(dir);
+      const parts = await Promise.all(files.filter((file) => file.endsWith(".json")).map(async (file) => {
+        const info = await stat(join(dir, file)).catch(() => null);
+        return info === null ? file : `${file}:${info.mtimeMs}:${info.size}`;
+      }));
+      return parts.sort().join("|");
+    } catch {
+      return null;
+    }
+  }
+
+  async function stampOf(path: string): Promise<string | null> {
+    try {
+      const file = await stat(path);
+      return `${file.mtimeMs}:${file.size}`;
+    } catch {
+      return null;
+    }
+  }
+
+  async function inspectSession(sessionPath: string): Promise<RawInspectorReport | null> {
+    const stamp = await stampOf(sessionPath);
+    const cached = inspectorCache.get(sessionPath);
+    if (stamp !== null && cached !== undefined && cached.stamp === stamp) return cached.report;
+    const report = await runInspector(sessionPath);
+    if (stamp !== null && report !== null) {
+      if (inspectorCache.size > 200) inspectorCache.clear();
+      inspectorCache.set(sessionPath, { stamp, report });
+    }
+    return report;
+  }
+
   async function providerSessionId(threadId: string): Promise<string | null> {
     const events = await bb.sdk.threads.events.list({
       threadId,
@@ -534,12 +579,11 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function findSessionFile(
     threadId: string,
-    provider: keyof typeof SESSION_DIRS,
     id: string,
   ): Promise<string | null> {
     const cached = sessionByThread.get(threadId);
     if (cached?.id === id && existsSync(cached.path)) return cached.path;
-    const path = await findRollout(provider, id);
+    const path = await findRollout(id);
     if (path !== null) sessionByThread.set(threadId, { id, path });
     if (sessionByThread.size > 200) sessionByThread.clear();
     return path;
@@ -556,6 +600,7 @@ export default async function plugin(bb: BbPluginApi) {
       weights.set(name, (weights.get(name) ?? 0) + Buffer.byteLength(text));
     };
     let beforeSeq: number | string | undefined;
+    let newestSeq: number | string | undefined;
     for (let page = 0; page < 3; page += 1) {
       const rows = await bb.sdk.threads.events.list({
         threadId,
@@ -567,6 +612,11 @@ export default async function plugin(bb: BbPluginApi) {
         bb.log.warn(`history page failed for ${threadId}: ${String(cause)}`);
         return [];
       });
+      if (page === 0) {
+        newestSeq = rows[0]?.seq;
+        const cached = newestSeq === undefined ? undefined : historyCache.get(threadId);
+        if (cached !== undefined && cached.seq === newestSeq) return cached.history;
+      }
       for (const row of rows) {
         const data = row.data as Record<string, unknown> | null;
         if (row.type === "client/turn/requested") {
@@ -632,9 +682,14 @@ export default async function plugin(bb: BbPluginApi) {
       if (beforeSeq === undefined) break;
     }
     const total = [...weights.values()].reduce((sum, bytes) => sum + bytes, 0);
-    return [...weights.entries()]
+    const result = [...weights.entries()]
       .map(([name, bytes]) => ({ name, percent: (bytes / total) * 100 }))
       .sort((left, right) => right.percent - left.percent);
+    if (newestSeq !== undefined) {
+      if (historyCache.size > 200) historyCache.clear();
+      historyCache.set(threadId, { seq: newestSeq, history: result });
+    }
+    return result;
   }
 
   async function runInspector(
@@ -736,27 +791,51 @@ export default async function plugin(bb: BbPluginApi) {
       const provider = thread.providerId;
       const hasNativeBuckets = info.buckets.length > 0;
       info = { ...info, provider };
-      if (provider === "codex" || provider === "acp-agentastic" || provider === "acp-mistral-vibe") {
+      if (!hasNativeBuckets) {
         const id = await providerSessionId(threadId);
-        if (id !== null && provider === "acp-mistral-vibe" && native !== null && !hasNativeBuckets) {
-          const vibe = await readVibeBreakdown([id]);
+        if (id !== null) {
+          const vibe = native !== null ? await readVibeBreakdown([id]) : null;
           if (vibe !== null) {
-            const split = await vibeConversationSplit(vibe.id);
+            const chunkStamp = await vibeChunksStamp(vibe.id);
+            const cachedVibe = vibeCache.get(vibe.id);
+            let split: { tool: number; messages: number } | null;
+            if (chunkStamp !== null && cachedVibe !== undefined && cachedVibe.stamp === chunkStamp) {
+              split = cachedVibe.split;
+            } else {
+              split = await vibeConversationSplit(vibe.id);
+              if (chunkStamp !== null) {
+                if (vibeCache.size > 200) vibeCache.clear();
+                vibeCache.set(vibe.id, { stamp: chunkStamp, split });
+              }
+            }
             info = { ...info, buckets: vibeBuckets(vibe.breakdown, info, split), attribution: "estimated" };
-          }
-        }
-        if (id !== null && (provider === "codex" || provider === "acp-agentastic")) {
-          const path = await findSessionFile(threadId, provider, id);
-          const report = path === null ? null : await runInspector(path);
-          if (report?.session_id === id) {
-            const local = toContextWindowInfo(report, provider);
-            if (local.found && !hasNativeBuckets) info = native === null ? local : withBbUsage(local, native);
-          }
-          if (path !== null && info.found) {
-            const breakdown = await readRolloutBreakdown(path, info);
-            info = { ...info, firstInput: breakdown.firstInput };
-            if (!hasNativeBuckets && breakdown.buckets.length > 0) {
-              info = { ...info, buckets: breakdown.buckets, attribution: "estimated" };
+          } else {
+            const path = await findSessionFile(threadId, id);
+            const report = path === null ? null : await inspectSession(path);
+            if (report?.session_id === id) {
+              const local = toContextWindowInfo(report, provider);
+              if (local.found) info = native === null ? local : withBbUsage(local, native);
+            }
+            if (path !== null && info.found) {
+              const stamp = await stampOf(path);
+              const cached = rolloutCache.get(path);
+              let breakdown: Awaited<ReturnType<typeof readRolloutBreakdown>>;
+              if (stamp !== null && cached !== undefined && cached.stamp === stamp &&
+                  cached.usedTokens === info.usedTokens && cached.windowTokens === info.windowTokens) {
+                breakdown = cached.result;
+              } else {
+                breakdown = await readRolloutBreakdown(path, info);
+                if (stamp !== null) {
+                  if (rolloutCache.size > 200) rolloutCache.clear();
+                  rolloutCache.set(path, {
+                    stamp, usedTokens: info.usedTokens, windowTokens: info.windowTokens, result: breakdown,
+                  });
+                }
+              }
+              info = { ...info, firstInput: breakdown.firstInput };
+              if (breakdown.buckets.length > 0) {
+                info = { ...info, buckets: breakdown.buckets, attribution: "estimated" };
+              }
             }
           }
         }

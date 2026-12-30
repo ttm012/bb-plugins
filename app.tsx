@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { definePluginApp, useComposer, useRpc } from "@get-bb/plugin-sdk/app";
 import type { ContextBucket, ContextWindowInfo, rpcContract } from "./server";
 
@@ -123,39 +123,14 @@ function ColorDot({ color }: { color: string }) {
   return <span className="inline-block size-2 shrink-0 rounded-sm" style={{ backgroundColor: color }} />;
 }
 
-function BucketRows({ buckets }: { buckets: ContextBucket[] }) {
-  return (
-    <dl className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1 tabular-nums">
-      {buckets.map((bucket) => {
-        const meta = metaFor(bucket.name, bucket.label);
-        return [
-          <dt key={bucket.name + "-name"} title={meta.detail} className="flex items-center gap-1.5">
-            <ColorDot color={metaFor(compactName(bucket.name), bucket.label).color} />
-            <span className="text-[11px] lowercase">{meta.label}</span>
-          </dt>,
-          <dd key={bucket.name + "-tokens"} className="text-right">{exactTokens.format(bucket.tokens)}</dd>,
-          <dd key={bucket.name + "-percent"} className="text-right">{formatPercent(bucket.percent)}</dd>,
-        ];
-      })}
-    </dl>
-  );
-}
-
 function ContextBar({ threadId }: { threadId: string }) {
   const { info, failed } = useContextWindow(threadId);
-  const [expanded, setExpanded] = useState(false);
+  const legendRef = useRef<HTMLSpanElement | null>(null);
+  const [legendFit, setLegendFit] = useState<number | null>(null);
   const hasUsage = info?.found === true;
   const sourceBuckets = info?.buckets ?? [];
   const buckets = visibleBuckets(sourceBuckets, true);
-  const firstInput = info?.firstInput;
   const segments = buckets.filter((bucket) => PRIMARY_BUCKETS.includes(bucket.name) || bucket.percent >= 0.1);
-  const missing = PRIMARY_BUCKETS.filter((name) => !buckets.some((bucket) => bucket.name === name));
-  const missingLabels = missing.map((name) => metaFor(name).label.toLowerCase()).join(", ");
-  const segmentOrder = new Map(segments.map((bucket, index) => [bucket.name, index]));
-  const detailBuckets = visibleBuckets(sourceBuckets).sort((left, right) => (
-    (segmentOrder.get(compactName(left.name)) ?? segments.length) -
-    (segmentOrder.get(compactName(right.name)) ?? segments.length)
-  ));
   const smartLimit = hasUsage ? Math.floor(info.windowTokens * SMART_ZONE_PERCENT / 100) : null;
   const markerLabel = smartLimit === null ? null
     : `Smart zone · ${SMART_ZONE_PERCENT}% · ${exactTokens.format(smartLimit)}`;
@@ -163,34 +138,42 @@ function ContextBar({ threadId }: { threadId: string }) {
   const usedWidth = Math.min(100, usedPercent);
   const shownPercent = segments.reduce((total, bucket) => total + bucket.percent, 0);
   const widthScale = usedPercent > 100 ? 100 / usedPercent : 1;
-  const historyGroups = new Map<string, number>();
-  for (const entry of info?.history ?? []) {
-    const name = compactName(entry.name);
-    historyGroups.set(name, (historyGroups.get(name) ?? 0) + entry.percent);
-  }
-  const history = [...historyGroups.entries()]
-    .map(([name, percent]) => ({ name, percent }))
-    .sort((left, right) => right.percent - left.percent);
-  const showHistory = segments.length === 0 && history.length > 0;
   const status = failed ? "Unavailable" : info === null ? "Loading…" : "No usage data";
   const summary = hasUsage
     ? `${exactTokens.format(info.usedTokens)} of ${exactTokens.format(info.windowTokens)} tokens · ${exactTokens.format(info.remainingTokens)} free${info.usageEstimated ? " · Estimated usage" : ""}`
     : "Context usage is available when the provider sends a measurement";
-  const canExpand = hasUsage || showHistory;
-  const cachePercent = info && info.inputTokens > 0
-    ? info.cachedTokens / info.inputTokens * 100
-    : null;
+  const legendSignature = segments.map((bucket) => `${bucket.name}:${bucket.tokens}`).join("|");
+  useLayoutEffect(() => {
+    const node = legendRef.current;
+    if (node === null || legendFit !== null) return;
+    const children = Array.from(node.children) as HTMLElement[];
+    let used = 0;
+    let count = 0;
+    for (const child of children) {
+      const width = child.getBoundingClientRect().width;
+      const next = used + (count > 0 ? 12 : 0) + width;
+      if (next > node.clientWidth - 2) break;
+      used = next;
+      count += 1;
+    }
+    setLegendFit(count);
+  });
+  useEffect(() => {
+    setLegendFit(null);
+  }, [legendSignature]);
+  useEffect(() => {
+    const node = legendRef.current;
+    if (node === null) return;
+    const observer = new ResizeObserver(() => setLegendFit(null));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const visibleSegments = legendFit === null ? segments : segments.slice(0, legendFit);
 
   return (
-    <div className="w-full min-w-0 px-1.5 py-1 text-xs">
-      <button
-        type="button"
-        aria-expanded={canExpand ? expanded : undefined}
-        disabled={!canExpand}
-        onClick={() => setExpanded((value) => !value)}
-        title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}
-        className="flex w-full min-w-0 flex-col gap-1.5 rounded-sm text-left focus-visible:outline focus-visible:outline-1"
-      >
+    <div className="w-full min-w-0 px-1.5 py-1 text-xs"
+      title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}>
+      <div className="flex w-full min-w-0 flex-col gap-1.5 rounded-sm">
         <span className="flex items-baseline justify-between gap-3">
           <span className="flex items-baseline gap-2">
             <span className="font-medium">Context</span>
@@ -228,9 +211,9 @@ function ContextBar({ threadId }: { threadId: string }) {
               }} />
           )}
         </span>
-        {!expanded && segments.length > 0 ? (
-          <span className="flex items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground">
-            {segments.map((bucket) => {
+        {segments.length > 0 ? (
+          <span ref={legendRef} className="flex items-center gap-x-3 overflow-hidden whitespace-nowrap text-muted-foreground">
+            {visibleSegments.map((bucket) => {
               const meta = metaFor(bucket.name, bucket.label);
               return (
                 <span key={bucket.name} className="inline-flex shrink-0 items-center gap-1"
@@ -243,48 +226,7 @@ function ContextBar({ threadId }: { threadId: string }) {
             })}
           </span>
         ) : null}
-      </button>
-      {expanded && canExpand ? (
-        <div className="mt-2 flex flex-col gap-1.5 text-muted-foreground">
-          {hasUsage ? <p className="tabular-nums">{summary}
-            {cachePercent !== null ? ` · Cache ${formatPercent(cachePercent)}` : ""}
-            {info.costUsd !== null ? ` · $${info.costUsd.toFixed(2)}` : ""}
-            {failed ? " · Refresh failed" : ""}</p> : null}
-          {detailBuckets.length > 0 ? (
-            <>
-              <p>{info?.attribution === "estimated" ? "Estimated tokens" : "Reported tokens"} · % of window</p>
-              <BucketRows buckets={detailBuckets} />
-            </>
-          ) : history.length > 0 ? (
-            <>
-              <p>Recent history · share of recorded text</p>
-              <dl className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 tabular-nums">
-                {history.map((entry) => {
-                  const meta = metaFor(entry.name);
-                  return [
-                    <dt key={entry.name + "-name"} title={meta.detail} className="flex items-center gap-1.5">
-                      <ColorDot color={meta.color} />
-                      <span className="text-[11px] lowercase">{meta.label}</span>
-                    </dt>,
-                    <dd key={entry.name + "-percent"} className="text-right">{formatPercent(entry.percent)}</dd>,
-                  ];
-                })}
-              </dl>
-            </>
-          ) : <p>Category breakdown unavailable</p>}
-          {hasUsage && missing.length > 0 ? <p>Unavailable: {missingLabels}</p> : null}
-          {firstInput ? (
-            <details className="mt-1 border-t border-border pt-1.5">
-              <summary className="cursor-pointer">
-                First request · {exactTokens.format(firstInput.tokens)} input tokens
-              </summary>
-              <p className="my-1.5">Estimated tokens · % of first input</p>
-              <BucketRows buckets={visibleBuckets(firstInput.buckets, true)} />
-            </details>
-          ) : null}
-          {markerLabel === null ? null : <p className="mt-1">{markerLabel}</p>}
-        </div>
-      ) : null}
+      </div>
     </div>
   );
 }

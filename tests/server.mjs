@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+const fixture = await mkdtemp(join(tmpdir(), "cwi-startup-"));
+process.env.CONTEXT_BAR_CODEX_DIR = fixture;
+await mkdir(join(fixture, "sessions"));
+
+const { default: setup, rpcContract } = await import(pathToFileURL(process.argv[2]));
+let get, context, events, handler;
+await setup({
+  log: { info() {}, warn() {} },
+  sdk: { threads: {
+    get: (req) => get(req),
+    context: (req) => context(req),
+    events: { list: (req) => events(req) },
+  }},
+  rpc: { register(_contract, handlers) { handler = handlers.contextWindow; } },
+  onDispose() {},
+});
+
+const baseUsage = { usedTokens: 3600, modelContextWindow: 8000, estimated: false };
+const snapshot = {
+  usedTokens: 3600, contextWindowTokens: 8000, estimated: false,
+  capturedAt: "2026-12-30T18:00:00.000Z", providerSessionId: "native", model: "test",
+  categories: [
+    { kind: "used", id: "memory_files", label: "Memory", tokens: 2300 },
+    { kind: "used", id: "skills", label: "Skills", tokens: 1100 },
+    { kind: "reserved", id: "reserve", label: "Reserve", tokens: 200 },
+    { kind: "free", id: "free", label: "Free", tokens: 4400 },
+  ],
+};
+context = async () => ({ usage: { ...baseUsage, snapshot } });
+get = async () => { throw Error("optional metadata offline"); };
+events = async () => { throw Error("no timeline calls expected"); };
+let info = await handler({ threadId: "native" });
+assert.equal(info.usedPercent, 45);
+assert.equal(info.attribution, "reported");
+assert.equal(info.buckets.length, 2);
+assert.equal(info.buckets[0].tokens, 2300);
+assert.ok(rpcContract.contextWindow.output.safeParse(info).success);
+
+context = async () => ({ usage: { ...baseUsage, estimated: true } });
+get = async () => ({ providerId: "new-provider" });
+let calls = 0;
+events = async () => {
+  calls += 1;
+  return [
+    { type: "item/completed", data: { item: {
+      type: "toolCall", tool: "search", server: "mcp", arguments: { query: "hello" },
+      result: "finding",
+    } } },
+    { type: "item/completed", data: { item: {
+      type: "commandExecution", command: "cat foo/SKILL.md", aggregatedOutput: "instruction",
+    } } },
+    { type: "client/turn/requested", data: { input: [{ type: "text", text: "проверка" }] } },
+  ];
+};
+const [first, second] = await Promise.all([
+  handler({ threadId: "generic" }), handler({ threadId: "generic" }),
+]);
+assert.deepEqual(first, second);
+assert.equal(calls, 1);
+assert.equal(first.found, true);
+assert.equal(first.usageEstimated, true);
+assert.deepEqual(first.buckets, []);
+assert.ok(first.history.some(({ name }) => name === "mcp_outputs"));
+assert.ok(first.history.some(({ name }) => name === "skills"));
+assert.ok(Math.abs(first.history.reduce((sum, entry) => sum + entry.percent, 0) - 100) < 1e-9);
+
+context = async () => ({ usage: null });
+events = async () => [];
+info = await handler({ threadId: "missing" });
+assert.equal(info.found, false);
+assert.deepEqual(info.history, []);
+
+context = async () => ({ usage: { ...baseUsage, snapshot: {
+  ...snapshot, categories: [{ kind: "used", id: "oversized", tokens: 5000 }],
+} } });
+info = await handler({ threadId: "oversized" });
+assert.equal(info.buckets[0].tokens, 3600);
+assert.equal(info.attribution, "estimated");
+
+context = async () => ({ usage: baseUsage });
+get = async () => ({ providerId: "codex" });
+events = async () => { throw Error("provider identity and timeline unavailable"); };
+info = await handler({ threadId: "partial" });
+assert.equal(info.found, true);
+assert.equal(info.usedTokens, 3600);
+assert.deepEqual(info.buckets, []);
+const base = "base prompt";
+const fixtureRecords = [
+  { type: "session_meta", payload: { id: "startup-fixture", base_instructions: { text: base } } },
+  { type: "response_item", payload: { type: "additional_tools", tools: [
+    { name: "mcp__fixture", description: "A discoverable MCP tool" },
+    { name: "functions", description: "A general tool definition" },
+  ] } },
+  { type: "response_item", payload: { type: "message", role: "developer", content: [
+    { text: base },
+    { text: "Rules <skills_instructions>skill list</skills_instructions><memory_files>memory</memory_files>" },
+  ] } },
+  { type: "response_item", payload: { type: "message", role: "user", content: [
+    { text: "# AGENTS.md instructions\n\n<INSTRUCTIONS>Workspace rules</INSTRUCTIONS>" },
+    { text: "<environment_context>shell</environment_context>" },
+  ] } },
+  { type: "response_item", payload: { type: "message", role: "user", content: [{ text: "hello" }] } },
+  { type: "response_item", payload: { type: "function_call", namespace: "mcp__fixture", name: "search", call_id: "m1", arguments: "example" } },
+  { type: "response_item", payload: { type: "function_call_output", call_id: "m1", output: "post-request MCP result" } },
+  { type: "response_item", payload: { type: "function_call_output", call_id: "a2", output: "post-request regular result" } },
+  { type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 5000 } } } },
+];
+await writeFile(join(fixture,"sessions","rollout-startup-fixture.jsonl"), fixtureRecords.map(JSON.stringify).join("\n"));
+context = async () => ({ usage: { ...baseUsage, usedTokens: 5600 } });
+get = async () => ({ providerId: "codex" });
+events = async () => [{ data: { providerThreadId: "startup-fixture" } }];
+info = await handler({ threadId: "first-request" });
+assert.equal(info.firstInput.tokens, 5000);
+assert.equal(info.firstInput.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0), 5000);
+assert.deepEqual(info.firstInput.buckets.map(({ name }) => name).sort(), [
+  "developer_or_mode_instructions", "mcp_or_dynamic_tools", "memory_files",
+  "messages", "skills", "system_or_base_instructions", "system_tools",
+]);
+const expectedBytes = [base, "Rules ", "<skills_instructions>skill list</skills_instructions>",
+  "<memory_files>memory</memory_files>", "hello", ...fixtureRecords[1].payload.tools.map((tool) => JSON.stringify(tool)),
+  ...fixtureRecords[3].payload.content.map((part) => part.text)]
+  .reduce((sum, part) => sum + Buffer.byteLength(part), 0);
+const expectedBase = 5000 * Buffer.byteLength(base) / expectedBytes;
+const baseEstimate = info.firstInput.buckets.find(({ name }) => name === "system_or_base_instructions").tokens;
+assert.ok(Math.abs(baseEstimate - expectedBase) <= 1);
+const chatEstimate = info.firstInput.buckets.find(({ name }) => name === "messages").tokens;
+assert.ok(Math.abs(chatEstimate - 5000 * Buffer.byteLength("hello") / expectedBytes) <= 1);
+assert.ok(info.buckets.some(({ name }) => name === "mcp_outputs"));
+assert.ok(!info.firstInput.buckets.some(({ name }) => name === "mcp_outputs" || name === "tool_results"));
+assert.ok(rpcContract.contextWindow.output.safeParse(info).success);
+console.log("Passed: first-request input, tool schemas, prompt deduplication, and output exclusion");
+console.log("Passed: native snapshot, provider-independent fallback, missing usage, oversized categories, optional source failure");
+
+await rm(fixture, { recursive: true, force: true });

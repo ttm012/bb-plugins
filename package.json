@@ -1,0 +1,54 @@
+{
+  "name": "bb-plugin-context-bar",
+  "version": "0.1.0",
+  "description": "See how full a BB thread’s context window is and what fills it.",
+  "license": "MIT AND LicenseRef-No-Claude",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ttm012/bb-plugins.git"
+  },
+  "keywords": [
+    "bb-plugin",
+    "context-window",
+    "tokens",
+    "codex",
+    "mcp"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build .",
+    "test": "node tests/composer.cjs . && node tests/server.mjs ./dist/server.js"
+  },
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.343"
+  },
+  "bb": {
+    "name": "Context Bar",
+    "description": "See how full a thread’s context window is and which prompts, tools, and results take up space.",
+    "branding": {
+      "icon": "Gauge"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "bbMarketplace": {
+    "category": "memory-and-context",
+    "screenshots": [
+      "./screenshots/context.png",
+      "./screenshots/history.png"
+    ]
+  },
+  "dependencies": {
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.343",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "hono": "^4.13.28",
+    "typescript": "^5.7.0"
+  }
+}

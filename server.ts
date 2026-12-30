@@ -1,0 +1,791 @@
+// BB context telemetry, augmented by matching local provider logs.
+import { execFile } from "node:child_process";
+import { createReadStream, existsSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+
+const execFileAsync = promisify(execFile);
+
+const bucketSchema = z.object({
+  name: z.string(),
+  tokens: z.number(),
+  percent: z.number(),
+  label: z.string().optional(),
+});
+export type ContextBucket = z.infer<typeof bucketSchema>;
+
+const contextWindowSchema = z.object({
+  found: z.boolean(),
+  provider: z.string().nullable(),
+  sessionId: z.string().nullable(),
+  model: z.string().nullable(),
+  usedTokens: z.number(),
+  windowTokens: z.number(),
+  usedPercent: z.number(),
+  remainingTokens: z.number(),
+  inputTokens: z.number(),
+  cachedTokens: z.number(),
+  costUsd: z.number().nullable(),
+  buckets: z.array(bucketSchema),
+  attribution: z.enum(["reported", "estimated"]).nullable(),
+  usageEstimated: z.boolean(),
+  history: z.array(z.object({ name: z.string(), percent: z.number() })),
+  firstInput: z.object({ tokens: z.number(), buckets: z.array(bucketSchema) }).nullable(),
+  updatedAt: z.string(),
+});
+export type ContextWindowInfo = z.infer<typeof contextWindowSchema>;
+
+export const rpcContract = defineRpcContract({
+  contextWindow: {
+    input: z.object({ threadId: z.string().trim().min(1).max(200) }),
+    output: contextWindowSchema,
+  },
+});
+
+const NOT_FOUND: ContextWindowInfo = {
+  found: false,
+  provider: null,
+  sessionId: null,
+  model: null,
+  usedTokens: 0,
+  windowTokens: 0,
+  usedPercent: 0,
+  remainingTokens: 0,
+  inputTokens: 0,
+  cachedTokens: 0,
+  costUsd: null,
+  buckets: [],
+  attribution: null,
+  usageEstimated: false,
+  history: [],
+  firstInput: null,
+  updatedAt: new Date(0).toISOString(),
+};
+
+const CW_INSPECT = existsSync("/opt/homebrew/bin/cw-inspect")
+  ? "/opt/homebrew/bin/cw-inspect"
+  : "cw-inspect";
+
+const CODEX_DIR = process.env.CONTEXT_BAR_CODEX_DIR ??
+  process.env.CODEX_HOME ?? join(homedir(), ".codex");
+const SESSION_DIRS = {
+  codex: [join(CODEX_DIR, "sessions"), join(CODEX_DIR, "archived_sessions")],
+  "acp-agentastic": [join(homedir(), ".agentastic", "sessions")],
+};
+
+type NativeUsage = Awaited<
+  ReturnType<BbPluginApi["sdk"]["threads"]["context"]>
+>["usage"];
+
+const VIBE_SESSIONS_DIR = join(
+  homedir(),
+  ".vibe",
+  "logs",
+  "session",
+  "unified",
+);
+
+interface VibeBreakdown {
+  system?: number;
+  tools?: number;
+  skills?: number;
+  conversation?: number;
+}
+
+async function readVibeBreakdown(
+  sessionIds: readonly string[],
+): Promise<{ id: string; breakdown: VibeBreakdown } | null> {
+  for (const id of sessionIds) {
+    try {
+      const raw = await readFile(
+        join(VIBE_SESSIONS_DIR, id, "context-breakdown.json"),
+        "utf8",
+      );
+      return { id, breakdown: JSON.parse(raw) as VibeBreakdown };
+    } catch {
+      // This session has no readable local breakdown.
+    }
+  }
+  return null;
+}
+
+// Vibe's own breakdown lumps every message (user, assistant, tool output)
+// into "conversation". Split it by message role using the stored chunks.
+async function vibeConversationSplit(
+  sessionId: string,
+): Promise<{ tool: number; messages: number } | null> {
+  const chunksDir = join(VIBE_SESSIONS_DIR, sessionId, "chunks");
+  let files: string[];
+  try {
+    files = await readdir(chunksDir);
+  } catch {
+    return null;
+  }
+  let tool = 0;
+  let messages = 0;
+  for (const file of files) {
+    if (!file.endsWith(".json")) continue;
+    try {
+      const parsed = JSON.parse(
+        await readFile(join(chunksDir, file), "utf8"),
+      ) as unknown;
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of list) {
+        if (item === null || typeof item !== "object") continue;
+        const message = (item as { message?: unknown }).message;
+        if (message === null || typeof message !== "object") continue;
+        const role = (message as { role?: unknown }).role;
+        const size = Buffer.byteLength(JSON.stringify(message));
+        if (role === "tool") tool += size;
+        else messages += size;
+      }
+    } catch {
+      // skip unreadable chunk
+    }
+  }
+  if (tool + messages <= 0) return null;
+  return { tool, messages };
+}
+
+function vibeBuckets(
+  breakdown: VibeBreakdown,
+  usage: { usedTokens: number; windowTokens: number },
+  conversationSplit: { tool: number; messages: number } | null = null,
+): ContextBucket[] {
+  const entries = Object.entries(breakdown).filter(
+    (entry): entry is [string, number] =>
+      Number.isFinite(entry[1]) && entry[1] > 0,
+  );
+  const total = entries.reduce((sum, [, size]) => sum + size, 0);
+  if (total <= 0) return [];
+  const result: ContextBucket[] = [];
+  for (const [name, size] of entries) {
+    const tokens = Math.round((size / total) * usage.usedTokens);
+    if (name === "conversation" && conversationSplit !== null) {
+      const splitTotal = conversationSplit.tool + conversationSplit.messages;
+      const toolTokens = Math.round(
+        (tokens * conversationSplit.tool) / splitTotal,
+      );
+      result.push({
+        name: "vibe_tool_output",
+        tokens: toolTokens,
+        percent: (toolTokens / usage.windowTokens) * 100,
+      });
+      const messageTokens = tokens - toolTokens;
+      result.push({
+        name: "vibe_messages",
+        tokens: messageTokens,
+        percent: (messageTokens / usage.windowTokens) * 100,
+      });
+      continue;
+    }
+    result.push({
+      name: `vibe_${name}`,
+      tokens,
+      percent: (tokens / usage.windowTokens) * 100,
+    });
+  }
+  return result;
+}
+
+type LogItem = Record<string, unknown>;
+type Weights = Map<string, number>;
+
+function asItem(value: unknown): LogItem | undefined {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    return value as LogItem;
+  }
+}
+
+function addWeight(weights: Weights, name: string, value: unknown) {
+  if (value == null) return;
+  const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  if (text.trim() === "") return;
+  weights.set(name, (weights.get(name) ?? 0) + Buffer.byteLength(text));
+}
+
+function addInstructions(weights: Weights, name: string, text: string) {
+  const categories = {
+    skills_instructions: "skills",
+    available_skills: "skills",
+    memory_files: "memory_files",
+    tools: "system_tools",
+    mcp_server_instructions: "mcp_server_instructions",
+    plugins_instructions: "plugins",
+    apps_instructions: "mcp_or_dynamic_tools",
+    custom_agents: "custom_agents",
+    multi_agent_role: "custom_agents",
+  };
+  for (const [tag, bucket] of Object.entries(categories)) {
+    text = text.replaceAll(new RegExp(`<${tag}>[\\s\\S]*?<\/${tag}>`, "g"),
+      (block) => { addWeight(weights, bucket, block); return ""; });
+  }
+  text = text.replace(/(?:^|\n)Memory index\n[\s\S]*?(?=\nThe following (?:dynamic )?instructions|\n## Memory|$)/g,
+    (block) => { addWeight(weights, "memory_files", block); return ""; });
+  text = text.replace(/={2,}\s*MEMORY_SUMMARY BEGINS\s*={2,}[\s\S]*?={2,}\s*MEMORY_SUMMARY ENDS\s*={2,}/g,
+    (block) => { addWeight(weights, "memory_files", block); return ""; });
+  text = text.replace(
+    /^The following (?:dynamic )?instructions come from the BB plugin "[^"\n]+"[^\n]*:\s*[\s\S]*?(?=^The following (?:dynamic |user )?instructions come from|(?![\s\S]))/gm,
+    (block) => { addWeight(weights, "plugins", block); return ""; },
+  );
+  addWeight(weights, name, text);
+}
+
+function sumWeights(weights: Weights, tokens: number, denominator: number): ContextBucket[] {
+  const total = [...weights.values()].reduce((sum, bytes) => sum + bytes, 0);
+  if (total <= 0 || tokens <= 0 || denominator <= 0) return [];
+  let accumulated = 0;
+  let allocated = 0;
+  const buckets: ContextBucket[] = [];
+  for (const [name, bytes] of weights) {
+    accumulated += bytes;
+    const next = Math.round(tokens * accumulated / total);
+    const count = next - allocated;
+    allocated = next;
+    if (count > 0) buckets.push({ name, tokens: count, percent: count / denominator * 100 });
+  }
+  return buckets.sort((left, right) => right.tokens - left.tokens);
+}
+
+function addLogItem(
+  weights: Weights,
+  calls: Map<string, ReturnType<typeof toolKind>>,
+  item: LogItem,
+  baseInstructions: string,
+) {
+  const callId = typeof item.call_id === "string" ? item.call_id : "";
+  switch (item.type) {
+    case "function_call":
+    case "custom_tool_call": {
+      const kind = toolKind(item.namespace ?? item.name, item.arguments ?? item.input);
+      if (callId) calls.set(callId, kind);
+      addWeight(weights, kind === "mcp" ? "mcp_calls" : "tool_calls", item.arguments ?? item.input ?? item.name);
+      return;
+    }
+    case "function_call_output":
+    case "custom_tool_call_output": {
+      const kind = calls.get(callId);
+      calls.delete(callId);
+      addWeight(weights, kind === "skill" ? "skills" : kind === "mcp" ? "mcp_outputs" : "tool_results", item.output);
+      return;
+    }
+    case "reasoning":
+      // Encrypted reasoning envelopes are not text that can be weighed.
+      addWeight(weights, "reasoning", item.content ?? item.summary);
+      return;
+    case "message":
+      break;
+    default:
+      return;
+  }
+  if (!Array.isArray(item.content)) return;
+  const hasEnvironment = item.role === "user" && item.content.some((part) => {
+    const text = asItem(part)?.text;
+    return typeof text === "string" && /^<environment_context[>\s]/.test(text.trimStart());
+  });
+  for (const part of item.content) {
+    const text = asItem(part)?.text;
+    if (typeof text !== "string" || text.trim() === baseInstructions) continue;
+    const wrapped = item.role === "user" ? text.trimStart() : "";
+    if (item.role === "system" || /^<system_instructions[>\s]/.test(wrapped)) {
+      addInstructions(weights, "system_or_base_instructions", text);
+    } else if (
+      item.role === "developer" ||
+      /^<(?:environment_context|developer_instructions)[>\s]/.test(wrapped) ||
+      (hasEnvironment && /^# AGENTS\.md instructions\s+<INSTRUCTIONS>/.test(wrapped))
+    ) {
+      addInstructions(weights, "developer_or_mode_instructions", text);
+    } else if (wrapped.startsWith("<compacted_history>")) {
+      addWeight(weights, "summaries", text);
+    } else if (item.role === "user" || item.role === "assistant") {
+      addWeight(weights, "messages", text);
+    }
+  }
+}
+
+function positiveTokens(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+}
+
+function toolDefinitionKey(tool: LogItem) {
+  return `${String(tool.namespace ?? "")}/${String(tool.name ?? tool.type ?? "")}`;
+}
+
+async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInfo): Promise<{
+  buckets: ContextBucket[];
+  firstInput: ContextWindowInfo["firstInput"];
+}> {
+  const items: Weights = new Map();
+  const defs = new Map<string, LogItem>();
+  const calls = new Map<string, ReturnType<typeof toolKind>>();
+  let baseInstructions = "";
+  let firstInput: ContextWindowInfo["firstInput"] = null;
+  let firstRequest: Weights | null = null;
+  let lastMeasured: Weights | null = null;
+
+  const withSetup = () => {
+    const weights = new Map(items);
+    addInstructions(weights, "system_or_base_instructions", baseInstructions);
+    for (const schema of defs.values()) {
+      const kind = toolKind(schema.namespace ?? schema.name);
+      addWeight(weights, kind === "mcp" ? "mcp_or_dynamic_tools" : "system_tools", schema);
+    }
+    return weights;
+  };
+  const saveDefinitions = (tools: unknown) => {
+    if (!Array.isArray(tools)) return;
+    for (const raw of tools) {
+      const tool = asItem(raw);
+      if (tool) defs.set(toolDefinitionKey(tool), tool);
+    }
+  };
+
+  const reader = createInterface({ input: createReadStream(sessionPath, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of reader) {
+    let record: LogItem | undefined;
+    try {
+      record = asItem(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    const payload = asItem(record?.payload);
+    if (!payload) continue;
+    if (record?.type === "session_meta") {
+      const base = asItem(payload.base_instructions)?.text ?? payload.base_instructions;
+      baseInstructions = typeof base === "string" ? base.trim() : "";
+      saveDefinitions(payload.dynamic_tools);
+    } else if (record?.type === "response_item") {
+      if (payload.type === "additional_tools") {
+        saveDefinitions(payload.tools);
+      } else {
+        if (firstInput === null && firstRequest === null && (
+          payload.role === "assistant" || payload.type === "reasoning" ||
+          payload.type === "function_call" || payload.type === "custom_tool_call"
+        )) {
+          // Response items can precede their token_count record in the rollout.
+          firstRequest = withSetup();
+        }
+        addLogItem(items, calls, payload, baseInstructions);
+      }
+    } else if (record?.type === "compacted") {
+      items.clear();
+      calls.clear();
+      if (Array.isArray(payload.replacement_history)) {
+        for (const raw of payload.replacement_history) {
+          const item = asItem(raw);
+          if (item) addLogItem(items, calls, item, baseInstructions);
+        }
+      } else {
+        addWeight(items, "summaries", payload.message);
+      }
+      lastMeasured = null;
+    } else if (record?.type === "event_msg" && payload.type === "token_count") {
+      const usageInfo = asItem(payload.info);
+      const firstTokens = positiveTokens(asItem(usageInfo?.last_token_usage)?.input_tokens);
+      if (firstTokens !== null) {
+        lastMeasured = withSetup();
+        if (firstInput === null) {
+          const buckets = sumWeights(firstRequest ?? lastMeasured, firstTokens, firstTokens);
+          if (buckets.length > 0) firstInput = { tokens: firstTokens, buckets };
+        }
+      }
+    }
+  }
+  return {
+    buckets: sumWeights(lastMeasured ?? withSetup(), usage.usedTokens, usage.windowTokens),
+    firstInput,
+  };
+}
+
+const REFRESH_MS = 15_000;
+
+function toolKind(name: unknown, argumentsValue: unknown = "", server?: unknown) {
+  if (
+    (typeof server === "string" && server.length > 0) ||
+    /^(?:mcp__|mcp:)/i.test(String(name ?? ""))
+  ) return "mcp";
+  const args = typeof argumentsValue === "string"
+    ? argumentsValue
+    : JSON.stringify(argumentsValue) ?? "";
+  return /\bSKILL\.md\b/i.test(args) ? "skill" : "tool";
+}
+
+async function findRollout(
+  provider: keyof typeof SESSION_DIRS,
+  id: string,
+): Promise<string | null> {
+  async function walk(dir: string): Promise<string | null> {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const match = await walk(path);
+        if (match !== null) return match;
+      } else if (entry.isFile() && (
+        entry.name === id + ".jsonl" || entry.name.endsWith("-" + id + ".jsonl")
+      )) {
+        return path;
+      }
+    }
+    return null;
+  }
+  for (const dir of SESSION_DIRS[provider]) {
+    const match = await walk(dir);
+    if (match !== null) return match;
+  }
+  return null;
+}
+
+interface RawInspectorReport {
+  session_id?: string;
+  model?: string;
+  context_usage?: {
+    used_tokens?: number;
+    window_tokens?: number;
+  };
+  exact_usage?: {
+    latest?: {
+      input_tokens?: number;
+      cached_input_tokens?: number;
+    };
+  };
+  estimated_cost?: {
+    latest?: {
+      available?: boolean;
+      total?: number;
+    };
+  };
+  observable_buckets?: Array<{
+    name?: string;
+    estimated_tokens?: number;
+    estimated_window_percent?: number;
+  }>;
+}
+
+function toContextWindowInfo(
+  report: RawInspectorReport,
+  provider: string | null = "codex",
+): ContextWindowInfo {
+  const usage = report.context_usage ?? {};
+  const windowTokens = usage.window_tokens;
+  const usedTokens = usage.used_tokens;
+  if (typeof windowTokens !== "number" || !Number.isFinite(windowTokens) || windowTokens <= 0 ||
+      typeof usedTokens !== "number" || !Number.isFinite(usedTokens) || usedTokens < 0) {
+    return NOT_FOUND;
+  }
+  const buckets = (report.observable_buckets ?? []).map((bucket) => ({
+    name: bucket.name ?? "unknown",
+    tokens: Math.round(bucket.estimated_tokens ?? 0),
+    percent: bucket.estimated_window_percent ?? 0,
+  }));
+  return {
+    found: true,
+    provider,
+    sessionId: report.session_id ?? null,
+    model: report.model ?? null,
+    usedTokens: Math.round(usedTokens),
+    windowTokens: Math.round(windowTokens),
+    usedPercent: usedTokens / windowTokens * 100,
+    remainingTokens: Math.max(0, Math.round(windowTokens - usedTokens)),
+    inputTokens: Math.round(report.exact_usage?.latest?.input_tokens ?? 0),
+    cachedTokens: Math.round(
+      report.exact_usage?.latest?.cached_input_tokens ?? 0,
+    ),
+    costUsd:
+      report.estimated_cost?.latest?.available === true &&
+      typeof report.estimated_cost.latest.total === "number"
+        ? report.estimated_cost.latest.total
+        : null,
+    buckets,
+    attribution: buckets.length > 0 ? "estimated" : null,
+    usageEstimated: false,
+    history: [],
+    firstInput: null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export default async function plugin(bb: BbPluginApi) {
+  bb.log.info("loaded");
+
+  const sessionByThread = new Map<string, { id: string; path: string }>();
+  const infoCache = new Map<string, { at: number; info: ContextWindowInfo }>();
+  const inFlight = new Map<string, Promise<ContextWindowInfo>>();
+
+  async function providerSessionId(threadId: string): Promise<string | null> {
+    const events = await bb.sdk.threads.events.list({
+      threadId,
+      types: ["thread/identity"],
+      order: "desc",
+      limit: 1,
+    });
+    const data = events[0]?.data as { providerThreadId?: unknown } | undefined;
+    if (typeof data?.providerThreadId !== "string") return null;
+    const id = data.providerThreadId;
+    return id === basename(id) && /^[\w.-]+$/.test(id) && id !== "." && id !== ".."
+      ? id
+      : null;
+  }
+
+  async function findSessionFile(
+    threadId: string,
+    provider: keyof typeof SESSION_DIRS,
+    id: string,
+  ): Promise<string | null> {
+    const cached = sessionByThread.get(threadId);
+    if (cached?.id === id && existsSync(cached.path)) return cached.path;
+    const path = await findRollout(provider, id);
+    if (path !== null) sessionByThread.set(threadId, { id, path });
+    if (sessionByThread.size > 200) sessionByThread.clear();
+    return path;
+  }
+
+  // A transcript can contain truncated tool output and pre-compaction turns.
+  // Keep its text shares separate from the model's current context.
+  async function recentHistory(threadId: string): Promise<ContextWindowInfo["history"]> {
+    const weights = new Map<string, number>();
+    const add = (name: string, value: unknown) => {
+      if (value == null || value === "") return;
+      const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+      if (text === "" || text === "[]" || text === "{}") return;
+      weights.set(name, (weights.get(name) ?? 0) + Buffer.byteLength(text));
+    };
+    let beforeSeq: number | string | undefined;
+    for (let page = 0; page < 3; page += 1) {
+      const rows = await bb.sdk.threads.events.list({
+        threadId,
+        types: ["item/completed", "client/turn/requested"],
+        order: "desc",
+        limit: 100,
+        beforeSeq,
+      }).catch((cause: unknown) => {
+        bb.log.warn(`history page failed for ${threadId}: ${String(cause)}`);
+        return [];
+      });
+      for (const row of rows) {
+        const data = row.data as Record<string, unknown> | null;
+        if (row.type === "client/turn/requested") {
+          const input = data?.input;
+          if (Array.isArray(input)) {
+            for (const part of input) {
+              if (part?.type !== "text" || typeof part.text !== "string") continue;
+              const text = part.text.trimStart();
+              if (/^<system_instructions[>\s]/.test(text)) {
+                addInstructions(weights, "system_or_base_instructions", text);
+              } else if (/^<(?:environment_context|developer_instructions)[>\s]/.test(text)) {
+                addInstructions(weights, "developer_or_mode_instructions", text);
+              } else {
+                add("messages", text);
+              }
+            }
+          }
+          continue;
+        }
+        const item = data?.item as Record<string, unknown> | undefined;
+        switch (item?.type) {
+          case "commandExecution":
+            add("tool_calls", item.command);
+            add(toolKind("", item.command) === "skill" ? "skills" : "tool_results", item.aggregatedOutput);
+            break;
+          case "toolCall": {
+            const kind = toolKind(item.tool, item.arguments, item.server);
+            add(kind === "mcp" ? "mcp_calls" : "tool_calls", item.tool);
+            add(kind === "mcp" ? "mcp_calls" : "tool_calls", item.arguments);
+            add(kind === "skill" ? "skills" : kind === "mcp" ? "mcp_outputs" : "tool_results",
+              item.result ?? item.error);
+            break;
+          }
+          case "webFetch":
+            add("tool_calls", [item.url, item.prompt].filter(Boolean));
+            add("tool_results", item.resultText);
+            break;
+          case "fileRead":
+            add("tool_calls", item.path);
+            add(toolKind("", item.path) === "skill" ? "skills" : "tool_results", item.content);
+            break;
+          case "fileChange":
+            if (Array.isArray(item.changes)) {
+              for (const change of item.changes) {
+                const file = asItem(change);
+                add("tool_calls", file?.path);
+                add("tool_results", file?.diff);
+              }
+            }
+            break;
+          case "agentMessage":
+            add("messages", item.text);
+            break;
+          case "reasoning": {
+            const content = item.content;
+            add("reasoning", Array.isArray(content) && content.length === 0 ? item.summary : content ?? item.summary);
+            break;
+          }
+        }
+      }
+      if (rows.length < 100) break;
+      beforeSeq = rows.at(-1)?.seq;
+      if (beforeSeq === undefined) break;
+    }
+    const total = [...weights.values()].reduce((sum, bytes) => sum + bytes, 0);
+    return [...weights.entries()]
+      .map(([name, bytes]) => ({ name, percent: (bytes / total) * 100 }))
+      .sort((left, right) => right.percent - left.percent);
+  }
+
+  async function runInspector(
+    sessionPath: string,
+  ): Promise<RawInspectorReport | null> {
+    try {
+      const { stdout } = await execFileAsync(
+        CW_INSPECT,
+        ["codex", "--session", sessionPath, "--json"],
+        { maxBuffer: 32 * 1024 * 1024, timeout: 20_000 },
+      );
+      return JSON.parse(stdout) as RawInspectorReport;
+    } catch (cause) {
+      bb.log.warn(
+        `cw-inspect failed for ${sessionPath}: ${
+          cause instanceof Error ? cause.message : String(cause)
+        }`,
+      );
+      return null;
+    }
+  }
+
+  function withBbUsage(info: ContextWindowInfo, usage: NonNullable<NativeUsage>): ContextWindowInfo {
+    const windowTokens = Math.round(usage.modelContextWindow);
+    const usedTokens = Math.round(usage.usedTokens);
+    return {
+      ...info,
+      found: true,
+      usageEstimated: usage.estimated,
+      usedTokens,
+      windowTokens,
+      usedPercent: (usedTokens / windowTokens) * 100,
+      remainingTokens: Math.max(0, windowTokens - usedTokens),
+      updatedAt: usage.snapshot?.capturedAt ?? new Date().toISOString(),
+    };
+  }
+
+  function reconcile(info: ContextWindowInfo): ContextWindowInfo {
+    const valid = info.buckets.filter(({ tokens }) => Number.isFinite(tokens) && tokens > 0);
+    const total = valid.reduce((sum, bucket) => sum + bucket.tokens, 0);
+    const factor = total > info.usedTokens ? info.usedTokens / total : 1;
+    let available = info.usedTokens;
+    const buckets = valid.flatMap((bucket) => {
+      const tokens = Math.min(available, Math.round(bucket.tokens * factor));
+      available -= tokens;
+      return tokens > 0 ? [{ ...bucket, tokens, percent: tokens / info.windowTokens * 100 }] : [];
+    });
+    return {
+      ...info,
+      buckets,
+      attribution: buckets.length === 0
+        ? null
+        : factor < 1 ? "estimated" : info.attribution,
+    };
+  }
+
+  async function loadThread(threadId: string): Promise<ContextWindowInfo> {
+    const contextResult = await bb.sdk.threads.context({ threadId }).catch((cause: unknown) => {
+      bb.log.warn(`thread context lookup failed for ${threadId}: ${String(cause)}`);
+      return null;
+    });
+    const usage = contextResult?.usage ?? null;
+    const native = usage && Number.isFinite(usage.modelContextWindow) &&
+      usage.modelContextWindow > 0 && Number.isFinite(usage.usedTokens) && usage.usedTokens >= 0
+      ? usage
+      : null;
+    let info = native === null ? NOT_FOUND : withBbUsage(NOT_FOUND, native);
+    const snapshot = native?.snapshot;
+    if (snapshot?.usedTokens === info.usedTokens && snapshot.contextWindowTokens === info.windowTokens) {
+      const buckets = snapshot.categories.filter(({ kind }) => kind === "used").map((category) => ({
+        name: category.id,
+        label: category.label,
+        tokens: category.tokens,
+        percent: 0,
+      }));
+      if (buckets.some(({ tokens }) => tokens > 0)) {
+        info = {
+          ...info,
+          model: snapshot.model,
+          sessionId: snapshot.providerSessionId,
+          attribution: snapshot.estimated ? "estimated" : "reported",
+          buckets,
+        };
+      }
+    }
+
+    try {
+      const thread = await bb.sdk.threads.get({ threadId });
+      const provider = thread.providerId;
+      const hasNativeBuckets = info.buckets.length > 0;
+      info = { ...info, provider };
+      if (provider === "codex" || provider === "acp-agentastic" || provider === "acp-mistral-vibe") {
+        const id = await providerSessionId(threadId);
+        if (id !== null && provider === "acp-mistral-vibe" && native !== null && !hasNativeBuckets) {
+          const vibe = await readVibeBreakdown([id]);
+          if (vibe !== null) {
+            const split = await vibeConversationSplit(vibe.id);
+            info = { ...info, buckets: vibeBuckets(vibe.breakdown, info, split), attribution: "estimated" };
+          }
+        }
+        if (id !== null && (provider === "codex" || provider === "acp-agentastic")) {
+          const path = await findSessionFile(threadId, provider, id);
+          const report = path === null ? null : await runInspector(path);
+          if (report?.session_id === id) {
+            const local = toContextWindowInfo(report, provider);
+            if (local.found && !hasNativeBuckets) info = native === null ? local : withBbUsage(local, native);
+          }
+          if (path !== null && info.found) {
+            const breakdown = await readRolloutBreakdown(path, info);
+            info = { ...info, firstInput: breakdown.firstInput };
+            if (!hasNativeBuckets && breakdown.buckets.length > 0) {
+              info = { ...info, buckets: breakdown.buckets, attribution: "estimated" };
+            }
+          }
+        }
+      }
+    } catch (cause) {
+      bb.log.warn(`optional context details failed for ${threadId}: ${String(cause)}`);
+    }
+    info = reconcile(info);
+    if (info.buckets.length === 0) {
+      try {
+        info = { ...info, history: await recentHistory(threadId) };
+      } catch (cause) {
+        bb.log.warn(`thread history lookup failed for ${threadId}: ${String(cause)}`);
+      }
+    }
+    return info;
+  }
+
+  function inspectThread(threadId: string): Promise<ContextWindowInfo> {
+    const cached = infoCache.get(threadId);
+    if (cached && Date.now() - cached.at < (cached.info.found ? REFRESH_MS : 3_000)) {
+      return Promise.resolve(cached.info);
+    }
+    const pending = inFlight.get(threadId);
+    if (pending) return pending;
+    const request = loadThread(threadId).then((info) => {
+      infoCache.set(threadId, { at: Date.now(), info });
+      if (infoCache.size > 200) infoCache.clear();
+      return info;
+    }).finally(() => inFlight.delete(threadId));
+    inFlight.set(threadId, request);
+    return request;
+  }
+
+  bb.rpc.register(rpcContract, {
+    contextWindow: ({ threadId }) => inspectThread(threadId),
+  });
+
+  bb.onDispose(() => {
+    bb.log.info("disposed");
+  });
+}

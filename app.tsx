@@ -94,11 +94,12 @@ const SMART_ZONE_PERCENT = 50;
 const SMART_ZONE_WARNING_PERCENT = SMART_ZONE_PERCENT - 5;
 const MARKER_WIDTH_PX = 1.5;
 const REMAINDER_COLOR = "var(--cb-8e9fb8, light-dark(#7b8fac, #8e9fb8))";
-const STRIPE_PITCH_PX = 5;
+const STRIPE_PITCH_PX = 3;
+const STRIPE_WIDTH_PX = 2;
 // Each cell reserves half a gap on either side, including at the track edges.
 function stripeMask(cells: number, showMarker: boolean) {
   const step = 100 / cells;
-  const start = step * .28;
+  const start = step * (1 - STRIPE_WIDTH_PX / STRIPE_PITCH_PX) / 2;
   const end = step - start;
   const stripes = `repeating-linear-gradient(to right, transparent 0 ${start}%, #000 ${start}% ${end}%, transparent ${end}% ${step}%)`;
   if (!showMarker) return stripes;
@@ -336,14 +337,16 @@ function useTrackWidth(ref: { current: HTMLElement | null }) {
 function legendFitCount(legend: HTMLElement, measure: HTMLElement): number {
   const items = Array.from(measure.children);
   const widths = items.slice(0, -1).map((item) => item.getBoundingClientRect().width);
-  const controlWidths = Array.from(items[items.length - 1].children, (item) => item.getBoundingClientRect().width);
+  const control = items[items.length - 1];
+  const controlWidths = Array.from(control.children, (item) => item.getBoundingClientRect().width);
+  const controlChrome = control.getBoundingClientRect().width - controlWidths.reduce((sum, width) => sum + width, 0);
   const gap = parseFloat(getComputedStyle(legend).columnGap) || 0;
   const available = legend.getBoundingClientRect().width;
   let used = 0;
   let count = 0;
   widths.forEach((width, index) => {
     used += width + gap;
-    if (used + controlWidths[index + 1] <= available) count = index + 1;
+    if (used + controlWidths[index + 1] + controlChrome <= available) count = index + 1;
   });
   return count;
 }
@@ -621,13 +624,13 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
             )}
             <span>Context</span>
             {hasUsage ? (
-              <span className="tabular-nums" style={{ color: usedPercentColor }}>{formatCompactPercent(usedPercent)}</span>
+              <span className="inline-flex items-baseline gap-1">
+                <span className="tabular-nums text-muted-foreground">{formatCompact(info.usedTokens)}</span>
+                <span className="tabular-nums" style={{ color: usedPercentColor }}>{formatCompactPercent(usedPercent)}</span>
+              </span>
             ) : (
               <span className="text-muted-foreground">{status}</span>
             )}
-            {hasUsage ? (
-              <span className="tabular-nums text-muted-foreground">{formatCompact(info.usedTokens)}</span>
-            ) : null}
             {flash ? (
               <span key={flash.id} data-context-turn-change="" className="tabular-nums" style={{ color: flashColor }}
                 title={`${exactTokens.format(flash.after - flash.before)} tokens in the last completed turn`}>
@@ -642,7 +645,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         {compactError && <span role="alert" className="text-muted-foreground">{compactError}</span>}
         <span className="relative block w-full" style={{ position: "relative", display: "block", paddingBlock: 1 }}>
           <span ref={trackRef} aria-hidden="true" className="relative flex w-full" data-track=""
-            style={{ display: "flex", height: 12, width: "100%", position: "relative",
+            style={{ display: "flex", height: 10, width: "100%", position: "relative",
               maskImage: stripeMask(cells, markerLabel !== null), maskComposite: "intersect", maskRepeat: "no-repeat" }}>
             <span style={{ position: "absolute", inset: 0, background: "var(--muted-foreground)", opacity: .35 }} />
             <span key={hasUsage ? "used" : "empty"}
@@ -713,7 +716,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                 </span>
               </span>
             </span>
-            <span ref={legendRef} className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75" style={{ columnGap: 18 }}>
+            <span ref={legendRef} className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75" style={{ columnGap: 12 }}>
               {visibleBucketsInLegend.map((bucket) => legendItem(bucket))}
               <button ref={moreRef} type="button" aria-expanded={showDetails}
                   aria-label={hiddenLabel ? `Context breakdown, ${hiddenLabel}` : "Context breakdown"} title={hiddenLabel} aria-controls={showDetails ? detailsId : undefined}

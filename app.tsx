@@ -243,6 +243,10 @@ function formatPercent(value: number) {
   return `${text.replace(".", ",")}%`;
 }
 
+function formatLegendPercent(value: number) {
+  return value > 0 && value < 1 ? formatPercent(value) : `${Math.round(value)}%`;
+}
+
 function ColorSquare({ color }: { color: string }) {
   return (
     <span aria-hidden="true" style={{ display: "inline-block", width: 6, height: 6,
@@ -592,12 +596,12 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
     const active = !measure && tip?.bucket === bucket.name;
     const tipText = `${meta.detail ?? meta.label} · ${exactTokens.format(bucket.tokens)} tokens · ${formatPercent(bucket.percent)} of window`;
     return (
-      <span key={bucket.name} className="inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring"
+      <span key={bucket.name} className="inline-flex shrink-0 items-baseline gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring"
         {...(measure ? {} : tipProps(tipText, bucket.name))}>
-        <ColorSquare color={meta.color} />
+        <span style={{ alignSelf: "center", display: "inline-flex" }}><ColorSquare color={meta.color} /></span>
         <span style={{ color: active ? meta.color : undefined }}>{label}</span>
         <span className="tabular-nums text-muted-foreground" style={{ fontSize: 13 }}>{formatCompact(bucket.tokens)}</span>
-        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 11, fontWeight: 400, opacity: .8 }}>{formatPercent(bucket.percent)}</span>
+        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 11, fontWeight: 400, opacity: .8 }}>{formatLegendPercent(bucket.percent)}</span>
       </span>
     );
   };

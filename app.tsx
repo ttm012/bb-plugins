@@ -247,6 +247,18 @@ function formatLegendPercent(value: number) {
   return value > 0 && value < 1 ? formatPercent(value) : `${Math.round(value)}%`;
 }
 
+function cacheHitRate(info: ContextWindowInfo): number | null {
+  const cached = info.lastTurnUsage?.cachedTokens ?? info.latestInput?.cachedTokens;
+  const input = info.lastTurnUsage?.inputTokens ?? info.latestInput?.tokens;
+  if (cached == null || input == null || input <= 0) return null;
+  return Math.min(1, cached / input);
+}
+
+function cacheColor(rate: number) {
+  return rate >= 0.9 ? "var(--diff-added, #79b887)"
+    : rate >= 0.5 ? "#d5a34d" : "var(--diff-removed, #df6973)";
+}
+
 function ColorSquare({ color }: { color: string }) {
   return (
     <span aria-hidden="true" style={{ display: "inline-block", width: 6, height: 6,
@@ -410,6 +422,7 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
   const otherSources = buckets.slice(3);
   const otherTokens = otherSources.reduce((total, bucket) => total + bucket.tokens, 0);
   const turnInputHistory = info.turnInputHistory ?? [];
+  const cacheRate = cacheHitRate(info);
   const chartSamples = turnInputHistory.length > 0
     ? turnInputHistory
     : [{ tokens: 0, window: info.windowTokens || 1, afterCompaction: false }];
@@ -440,21 +453,6 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
                 </details>
               )}
             </section>
-          <div className="mt-2 border-t border-border pt-2">
-            <details>
-              <summary className="cursor-pointer font-medium">
-                <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
-                  <span>First call</span><span className="tabular-nums">{exactTokens.format(firstInput?.tokens ?? 0)} input tokens</span>
-                </span>
-              </summary>
-              <InputRows buckets={firstInput?.buckets ?? []} />
-            </details>
-            {setup > 0 && (
-              <p className="m-0 mt-1 flex justify-between gap-2 pl-3 text-muted-foreground">
-                <span>Automatic context</span><span className="tabular-nums">≈{exactTokens.format(setup)}</span>
-              </p>
-            )}
-          </div>
         </div>
         <section aria-label="Last turn usage" className="context-turn-usage min-w-0">
             <p className="m-0 flex flex-wrap justify-between gap-x-2 font-medium">
@@ -476,6 +474,17 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
                 <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens ?? 0)}</dd>
               </div>
             </dl>
+            {cacheRate !== null && (
+              <div className="mt-2" title={`Cache hit ${formatPercent(cacheRate * 100)} of input tokens`}>
+                <p className="m-0 flex justify-between gap-2">
+                  <span className="text-muted-foreground">Cache health</span>
+                  <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}>{formatPercent(cacheRate * 100)}</span>
+                </p>
+                <div className="mt-1" style={{ height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
+                  <div style={{ width: `${cacheRate * 100}%`, height: "100%", background: cacheColor(cacheRate) }} />
+                </div>
+              </div>
+            )}
             {info.sessionTotal && (
               <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
                 Thread total · {exactTokens.format(info.sessionTotal.inputTokens)} input
@@ -487,6 +496,12 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
           </section>
       </div>
       <InputHistoryChart samples={chartSamples} />
+      {firstInput && (
+        <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
+          First call · {exactTokens.format(firstInput.tokens)} input tokens
+          {setup > 0 ? ` · automatic context ≈${exactTokens.format(setup)}` : ""}
+        </p>
+      )}
     </section>
   );
 }
@@ -745,6 +760,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
   const markerLabel = smartLimit === null ? null
     : `Smart zone ${SMART_ZONE_PERCENT}% · ${exactTokens.format(smartLimit)}`;
   const usedPercent = hasUsage ? info.usedPercent : 0;
+  const cacheRate = info ? cacheHitRate(info) : null;
   const usedPercentColor = usedPercent >= SMART_ZONE_PERCENT
     ? "var(--diff-removed, #df6973)"
     : usedPercent >= SMART_ZONE_WARNING_PERCENT
@@ -894,6 +910,12 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
               <span className="inline-flex items-baseline gap-1">
                 <span className="tabular-nums text-muted-foreground">{formatCompact(info.usedTokens)}</span>
                 <span className="tabular-nums" style={{ color: usedPercentColor }}>{formatCompactPercent(usedPercent)}</span>
+                {cacheRate !== null ? (
+                  <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}
+                    title={`Cache hit rate ${formatPercent(cacheRate * 100)} of input tokens`}>
+                    {`· cache ${formatPercent(cacheRate * 100)}`}
+                  </span>
+                ) : null}
               </span>
             ) : (
               <span className="text-muted-foreground">{status}</span>

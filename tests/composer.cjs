@@ -126,8 +126,8 @@ const estimatedNodes = render({
 }, true);
 const estimated = contents(estimatedNodes);
 assert.ok(estimated.includes("30%"));
-const mcpShare = estimatedNodes.find(node => node.props.children === "12.0%");
-assert.match(mcpShare.props.style.color, /^color-mix\(in srgb, #65a998 /);
+const mcpShare = estimatedNodes.find(node => node.props.children === "12.0%" && typeof node.props.style?.color === "string" && node.props.style.color.startsWith("color-mix"));
+assert.match(mcpShare.props.style.color, /^color-mix\(in srgb, var\(--cb-65a998, /);
 assert.ok(estimatedNodes.some(node => node.type === "dd" && node.props.children[0] === "57,000 · " && node.props.children[1] === mcpShare));
 assert.ok(estimated.includes("Session estimate"));
 assert.ok(estimated.includes("Prompt"));

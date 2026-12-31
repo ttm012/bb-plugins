@@ -204,6 +204,12 @@ function asItem(value: unknown): LogItem | undefined {
   }
 }
 
+const CACHE_LIMIT = 64;
+
+function trimCache<K, V>(map: Map<K, V>) {
+  if (map.size > CACHE_LIMIT) map.clear();
+}
+
 function withoutBase64(text: string): string {
   return text.replace(/[A-Za-z0-9+/=]{500,}/g, "");
 }
@@ -228,7 +234,7 @@ function addInstructions(weights: Weights, name: string, text: string) {
     multi_agent_role: "custom_agents",
   };
   for (const [tag, bucket] of Object.entries(categories)) {
-    text = text.replaceAll(new RegExp(`<${tag}>[\\s\\S]*?<\/${tag}>`, "g"),
+    text = text.replaceAll(new RegExp(`<${tag}>[\\s\\S]*?</${tag}>`, "g"),
       (block) => { addWeight(weights, bucket, block); return ""; });
   }
   text = text.replace(/(?:^|\n)Memory index\n[\s\S]*?(?=\nThe following (?:dynamic )?instructions|\n## Memory|$)/g,
@@ -608,7 +614,7 @@ export default async function plugin(bb: BbPluginApi) {
     const raw = await runInspector(sessionPath);
     const report = raw === null ? null : slimInspectorReport(raw);
     if (stamp !== null && report !== null) {
-      if (inspectorCache.size > 64) inspectorCache.clear();
+      trimCache(inspectorCache);
       inspectorCache.set(sessionPath, { stamp, report });
     }
     return report;
@@ -637,7 +643,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (cached?.id === id && existsSync(cached.path)) return cached.path;
     const path = await findRollout(id);
     if (path !== null) sessionByThread.set(threadId, { id, path });
-    if (sessionByThread.size > 64) sessionByThread.clear();
+    trimCache(sessionByThread);
     return path;
   }
 
@@ -739,7 +745,7 @@ export default async function plugin(bb: BbPluginApi) {
       .map(([name, bytes]) => ({ name, percent: (bytes / total) * 100 }))
       .sort((left, right) => right.percent - left.percent);
     if (newestSeq !== undefined) {
-      if (historyCache.size > 64) historyCache.clear();
+      trimCache(historyCache);
       historyCache.set(threadId, { seq: newestSeq, history: result });
     }
     return result;
@@ -858,7 +864,7 @@ export default async function plugin(bb: BbPluginApi) {
             } else {
               split = await vibeConversationSplit(vibe.id);
               if (chunkStamp !== null) {
-                if (vibeCache.size > 64) vibeCache.clear();
+                trimCache(vibeCache);
                 vibeCache.set(vibe.id, { stamp: chunkStamp, split });
               }
             }
@@ -880,7 +886,7 @@ export default async function plugin(bb: BbPluginApi) {
               } else {
                 breakdown = await readRolloutBreakdown(path, info);
                 if (stamp !== null) {
-                  if (rolloutCache.size > 64) rolloutCache.clear();
+                  trimCache(rolloutCache);
                   rolloutCache.set(path, {
                     stamp, usedTokens: info.usedTokens, windowTokens: info.windowTokens, result: breakdown,
                   });
@@ -923,7 +929,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (pending) return pending;
     const request = loadThread(threadId).then((info) => {
       if (infoCache.get(threadId)?.info !== info) infoCache.set(threadId, { at: Date.now(), info });
-      if (infoCache.size > 64) infoCache.clear();
+      trimCache(infoCache);
       return info;
     }).finally(() => inFlight.delete(threadId));
     inFlight.set(threadId, request);

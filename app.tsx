@@ -49,35 +49,35 @@ interface BucketMeta {
 }
 
 const BUCKET_META: Record<string, BucketMeta> = {
-  prompt: { label: "Prompt", color: "#c5a363", detail: "System prompt and runtime instructions" },
-  tool_results: { label: "Outputs", color: "#c17d67", detail: "Tool results returned to the model" },
-  tool_calls: { label: "Calls", color: "#779ed0", detail: "Tool invocations" },
-  skills: { label: "Skills", color: "#8ca86e" },
-  summaries: { label: "Summary", color: "#b5bc7a", detail: "Compaction summary" },
-  system_or_base_instructions: { label: "System", color: "#c5a363", detail: "System prompt", compactGroup: "prompt" },
-  developer_or_mode_instructions: { label: "Rules", color: "#c5a363", detail: "Developer and mode instructions", compactGroup: "prompt" },
-  system_tools: { label: "Schemas", color: "#a092c9", detail: "Tool definitions" },
-  custom_agents: { label: "Agents", color: "#b48daa" },
-  mcp_or_dynamic_tools: { label: "MCP / dynamic tools", color: "#7ab4c1", detail: "Combined category from the source" },
-  mcp_tools: { label: "MCP schemas", color: "#7ab4c1", detail: "MCP tool definitions" },
-  mcp_calls: { label: "MCP calls", color: "#688eb3", detail: "MCP tool invocations" },
-  mcp_outputs: { label: "MCP outputs", color: "#65a998", detail: "MCP tool results" },
-  mcp_server_instructions: { label: "MCP instructions", color: "#8aabb3", detail: "MCP server instructions" },
-  app_instructions: { label: "App instructions", color: "#b67ca5" },
+  prompt: { label: "Prompt", color: "var(--cb-c5a363, light-dark(#af8941, #c5a363))", detail: "System prompt and runtime instructions" },
+  tool_results: { label: "Outputs", color: "var(--cb-c17d67, light-dark(#c17d67, #c17d67))", detail: "Tool results returned to the model" },
+  tool_calls: { label: "Calls", color: "var(--cb-779ed0, light-dark(#6490c9, #779ed0))", detail: "Tool invocations" },
+  skills: { label: "Skills", color: "var(--cb-8ca86e, light-dark(#7a975b, #8ca86e))" },
+  summaries: { label: "Summary", color: "var(--cb-b5bc7a, light-dark(#8d944b, #b5bc7a))", detail: "Compaction summary" },
+  system_or_base_instructions: { label: "System", color: "var(--cb-c5a363, light-dark(#af8941, #c5a363))", detail: "System prompt", compactGroup: "prompt" },
+  developer_or_mode_instructions: { label: "Rules", color: "var(--cb-c5a363, light-dark(#af8941, #c5a363))", detail: "Developer and mode instructions", compactGroup: "prompt" },
+  system_tools: { label: "Schemas", color: "var(--cb-a092c9, light-dark(#9484c2, #a092c9))", detail: "Tool definitions" },
+  custom_agents: { label: "Agents", color: "var(--cb-b48daa, light-dark(#ac81a1, #b48daa))" },
+  mcp_or_dynamic_tools: { label: "MCP / dynamic tools", color: "var(--cb-7ab4c1, light-dark(#4f99aa, #7ab4c1))", detail: "Combined category from the source" },
+  mcp_tools: { label: "MCP schemas", color: "var(--cb-7ab4c1, light-dark(#4f99aa, #7ab4c1))", detail: "MCP tool definitions" },
+  mcp_calls: { label: "MCP calls", color: "var(--cb-688eb3, light-dark(#688eb3, #688eb3))", detail: "MCP tool invocations" },
+  mcp_outputs: { label: "MCP outputs", color: "var(--cb-65a998, light-dark(#569a89, #65a998))", detail: "MCP tool results" },
+  mcp_server_instructions: { label: "MCP instructions", color: "var(--cb-8aabb3, light-dark(#6b959f, #8aabb3))", detail: "MCP server instructions" },
+  app_instructions: { label: "App instructions", color: "var(--cb-b67ca5, light-dark(#b67ca5, #b67ca5))" },
   unattributed: { label: "Unattributed", color: "var(--muted-foreground)" },
-  memory_files: { label: "Memory", color: "#876eb2" },
-  plugins: { label: "Plugins", color: "#bc7f96", detail: "Plugin instructions injected into the context" },
-  hooks: { label: "Hooks", color: "#a29363" },
-  reasoning: { label: "Reasoning", color: "#bc6d76" },
-  messages: { label: "Chat", color: "#9ca4b2" },
-  user_messages: { label: "Chat", color: "#9ca4b2", group: "messages" },
-  assistant_messages: { label: "Chat", color: "#9ca4b2", group: "messages" },
-  vibe_system: { label: "System", color: "#c5a363", group: "system_or_base_instructions", compactGroup: "prompt" },
-  vibe_tools: { label: "Schemas", color: "#a092c9", group: "system_tools" },
-  vibe_skills: { label: "Skills", color: "#8ca86e", group: "skills" },
-  vibe_conversation: { label: "History", color: "#9ca4b2", detail: "Vibe conversation" },
-  vibe_tool_output: { label: "Outputs", color: "#c17d67", group: "tool_results" },
-  vibe_messages: { label: "Chat", color: "#9ca4b2", group: "messages" },
+  memory_files: { label: "Memory", color: "var(--cb-876eb2, light-dark(#876eb2, #876eb2))" },
+  plugins: { label: "Plugins", color: "var(--cb-bc7f96, light-dark(#ba7c93, #bc7f96))", detail: "Plugin instructions injected into the context" },
+  hooks: { label: "Hooks", color: "var(--cb-a29363, light-dark(#9d8e5e, #a29363))" },
+  reasoning: { label: "Reasoning", color: "var(--cb-bc6d76, light-dark(#bc6d76, #bc6d76))" },
+  messages: { label: "Chat", color: "var(--cb-9ca4b2, light-dark(#858fa0, #9ca4b2))" },
+  user_messages: { label: "Chat", color: "var(--cb-9ca4b2, light-dark(#858fa0, #9ca4b2))", group: "messages" },
+  assistant_messages: { label: "Chat", color: "var(--cb-9ca4b2, light-dark(#858fa0, #9ca4b2))", group: "messages" },
+  vibe_system: { label: "System", color: "var(--cb-c5a363, light-dark(#af8941, #c5a363))", group: "system_or_base_instructions", compactGroup: "prompt" },
+  vibe_tools: { label: "Schemas", color: "var(--cb-a092c9, light-dark(#9484c2, #a092c9))", group: "system_tools" },
+  vibe_skills: { label: "Skills", color: "var(--cb-8ca86e, light-dark(#7a975b, #8ca86e))", group: "skills" },
+  vibe_conversation: { label: "History", color: "var(--cb-9ca4b2, light-dark(#858fa0, #9ca4b2))", detail: "Vibe conversation" },
+  vibe_tool_output: { label: "Outputs", color: "var(--cb-c17d67, light-dark(#c17d67, #c17d67))", group: "tool_results" },
+  vibe_messages: { label: "Chat", color: "var(--cb-9ca4b2, light-dark(#858fa0, #9ca4b2))", group: "messages" },
 };
 
 function metaFor(name: string, label?: string): BucketMeta {
@@ -93,7 +93,7 @@ const BAR_FONT_FAMILY = '"0xProto", ui-monospace, monospace';
 const SMART_ZONE_PERCENT = 50;
 const SMART_ZONE_WARNING_PERCENT = SMART_ZONE_PERCENT - 5;
 const MARKER_WIDTH_PX = 1.5;
-const REMAINDER_COLOR = "#8e9fb8";
+const REMAINDER_COLOR = "var(--cb-8e9fb8, light-dark(#7b8fac, #8e9fb8))";
 const STRIPE_PITCH_PX = 5;
 // Each cell reserves half a gap on either side, including at the track edges.
 function stripeMask(cells: number, showMarker: boolean) {
@@ -143,14 +143,9 @@ const compactTokens = new Intl.NumberFormat("en", {
   notation: "compact",
   maximumFractionDigits: 0,
 });
-const compactTokensFine = new Intl.NumberFormat("en", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
 
 function formatCompact(value: number) {
-  const formatter = value < 10_000 ? compactTokensFine : compactTokens;
-  return formatter.format(value).replace("K", "k").replace("M", "m").replace("B", "b");
+  return compactTokens.format(value).replace("K", "k").replace("M", "m").replace("B", "b");
 }
 
 function formatChange(tokens: number) {
@@ -306,58 +301,41 @@ function CompactContext({ threadId, usedPercent, blocked, onError }: {
   );
 }
 
-function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
-  threadId: string;
-  showCompact?: boolean;
-  compactBlocked?: boolean;
-}) {
-  const { info, failed } = useContextWindow(threadId);
-  const barRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLSpanElement | null>(null);
-  const legendRef = useRef<HTMLSpanElement | null>(null);
-  const measureRef = useRef<HTMLSpanElement | null>(null);
-  const detailsRef = useRef<HTMLDivElement | null>(null);
-  const moreRef = useRef<HTMLButtonElement | null>(null);
-  const tipRef = useRef<HTMLSpanElement | null>(null);
-  const detailsId = useId();
-  const tipId = useId();
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [legendFit, setLegendFit] = useState<number | null>(null);
-  const [trackWidth, setTrackWidth] = useState<number | null>(null);
+function useTrackWidth(ref: { current: HTMLElement | null }) {
+  const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
-    const track = trackRef.current;
+    const track = ref.current;
     if (!track) return;
-    const observer = new ResizeObserver(([entry]) => setTrackWidth(entry.contentRect.width));
-    setTrackWidth(track.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    setWidth(track.getBoundingClientRect().width);
     observer.observe(track);
     return () => observer.disconnect();
-  }, []);
+  }, [ref]);
+  return width;
+}
 
-  const hasUsage = info?.found === true;
-  const sourceBuckets = info?.buckets ?? [];
-  const buckets = visibleBuckets(sourceBuckets, true);
-  const detailBuckets = info?.breakdownSource === "bb"
-    ? sourceBuckets.filter(({ name }) => !["other", "unknown", "unattributed"].includes(name))
-    : visibleBuckets(sourceBuckets, true);
-  const history = info?.history ?? [];
-  const remainder = hasUsage
-    ? Math.max(0, info.usedTokens - detailBuckets.reduce((sum, bucket) => sum + bucket.tokens, 0))
-    : 0;
-  if (hasUsage && !info.preview && remainder > 0) {
-    detailBuckets.push({ name: "unattributed", tokens: remainder, percent: remainder / info.windowTokens * 100 });
-  }
-  const hasDetails = detailBuckets.length > 0 || history.length > 0;
-  const caption = buckets.length === 0 && history.length > 0 ? "Activity" : "Details";
-  const source = info?.breakdownSource && BREAKDOWN_SOURCES[info.breakdownSource];
-  const smartLimit = hasUsage ? Math.floor(info.windowTokens * SMART_ZONE_PERCENT / 100) : null;
-  const markerLabel = smartLimit === null ? null
-    : `Smart zone ${SMART_ZONE_PERCENT}% · ${exactTokens.format(smartLimit)}`;
-  const usedPercent = hasUsage ? info.usedPercent : 0;
-  const usedPercentColor = usedPercent >= SMART_ZONE_PERCENT
-    ? "var(--diff-removed, #df6973)"
-    : usedPercent >= SMART_ZONE_WARNING_PERCENT
-      ? "color-mix(in srgb, #c4822c 70%, var(--foreground))"
-      : undefined;
+function legendFitCount(legend: HTMLElement, measure: HTMLElement): number {
+  const items = Array.from(measure.children);
+  const widths = items.slice(0, -1).map((item) => item.getBoundingClientRect().width);
+  const controlWidths = Array.from(items[items.length - 1].children, (item) => item.getBoundingClientRect().width);
+  const gap = parseFloat(getComputedStyle(legend).columnGap) || 0;
+  const available = legend.getBoundingClientRect().width;
+  let used = 0;
+  let count = 0;
+  widths.forEach((width, index) => {
+    used += width + gap;
+    if (used + controlWidths[index + 1] <= available) count = index + 1;
+  });
+  return count;
+}
+
+function hiddenTotals(buckets: ContextBucket[], hasUsage: boolean, preview: boolean, usedTokens: number): number[] {
+  const totals = [hasUsage && !preview && buckets.length > 0 ? usedTokens : 0];
+  for (const bucket of buckets) totals.push(totals[totals.length - 1] - bucket.tokens);
+  return totals;
+}
+
+function trackGeometry(buckets: ContextBucket[], trackWidth: number | null, usedPercent: number) {
   const usedWidth = Math.min(100, usedPercent);
   const targetCells = (trackWidth ?? 320) / STRIPE_PITCH_PX;
   const cells = 2 * Math.round((targetCells - 1) / 2) + 1;
@@ -374,60 +352,17 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
     paintedCells = end;
     return span > 0 ? [{ ...bucket, span }] : [];
   });
-  const uncoloredCells = filledCells - paintedCells;
-  const lastTurn = info?.lastTurnChange;
-  const lastTurnChange = lastTurn ? lastTurn.after - lastTurn.before : undefined;
-  const status = failed ? "Unavailable" : info === null ? "Loading…" : "No usage data";
-  const summary = hasUsage
-    ? `${exactTokens.format(info.usedTokens)} of ${exactTokens.format(info.windowTokens)} tokens · ${exactTokens.format(info.remainingTokens)} free${info.usageEstimated ? " · Estimated usage" : ""}`
-    : "Context usage is available when the provider sends a measurement";
-  const hiddenByFit = [hasUsage && !info.preview && buckets.length > 0 ? info.usedTokens : 0];
-  for (const bucket of buckets) {
-    hiddenByFit.push(hiddenByFit[hiddenByFit.length - 1] - bucket.tokens);
-  }
-  const controlLabel = (tokens: number) => tokens > 0 ? `+${formatCompact(tokens)}` : caption;
-  const controls = hiddenByFit.map(controlLabel);
-  const legendSignature = JSON.stringify([controls, buckets]);
-  useLayoutEffect(() => {
-    const legend = legendRef.current;
-    const measure = measureRef.current;
-    if (!legend || !measure) return;
+  return { cells, filledCells, segments, uncoloredCells: filledCells - paintedCells };
+}
 
-    const fit = () => {
-      const items = Array.from(measure.children);
-      const widths = items.slice(0, -1).map((item) => item.getBoundingClientRect().width);
-      const controlWidths = Array.from(items[items.length - 1].children, (item) => item.getBoundingClientRect().width);
-      const gap = parseFloat(getComputedStyle(legend).columnGap) || 0;
-      const available = legend.getBoundingClientRect().width;
-      let used = 0;
-      let count = 0;
-      widths.forEach((width, index) => {
-        used += width + gap;
-        if (used + controlWidths[index + 1] <= available) count = index + 1;
-      });
-      setLegendFit(count);
-    };
-
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(legend);
-    observer.observe(measure);
-    return () => observer.disconnect();
-  }, [legendSignature]);
-
-  const visibleBucketsInLegend = legendFit === null ? buckets : buckets.slice(0, legendFit);
-  const hiddenTokens = hiddenByFit[visibleBucketsInLegend.length];
-  const hiddenLabel = hiddenTokens > 0
-    ? `${exactTokens.format(hiddenTokens)} hidden tokens${info?.attribution === "estimated" ? " (estimated)" : ""}`
-    : undefined;
-  const showDetails = hasDetails && detailsOpen;
-
+function useDetailsDismiss(open: boolean, detailsRef: { current: HTMLElement | null },
+  moreRef: { current: HTMLElement | null }, setOpen: (open: boolean) => void) {
   useEffect(() => {
-    if (!showDetails) return;
+    if (!open) return;
     const closeOutside = (event: Event) => {
       const target = event.target;
       if (target instanceof Node && !detailsRef.current?.contains(target) && !moreRef.current?.contains(target)) {
-        setDetailsOpen(false);
+        setOpen(false);
       }
     };
     document.addEventListener("pointerdown", closeOutside);
@@ -436,35 +371,12 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
       document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("focusin", closeOutside);
     };
-  }, [showDetails]);
+  }, [open, detailsRef, moreRef, setOpen]);
+}
 
-  const [tip, setTip] = useState<{ text: string; anchor: HTMLElement; bucket?: string } | null>(null);
-  const clearTrackTip = ({ currentTarget }: { currentTarget: HTMLElement }) => {
-    setTip((current) => current?.anchor === currentTarget ? null : current);
-  };
-  const uncoloredTokens = Math.max(0, (info?.usedTokens ?? 0) - segments.reduce((total, bucket) => total + bucket.tokens, 0));
-  const remainderActive = tip?.bucket !== undefined && !segments.some((bucket) => bucket.name === tip.bucket);
-  const highlightTrack = tip?.bucket && (!remainderActive || uncoloredCells > 0);
-  const hiddenActive = Boolean(tip?.bucket && !visibleBucketsInLegend.some((bucket) => bucket.name === tip.bucket));
-  const seenTurn = useRef<string | null | undefined>(undefined);
-  const [flash, setFlash] = useState<ContextWindowInfo["lastTurnChange"]>();
-  const [compactError, setCompactError] = useState("");
-  useEffect(() => {
-    if (!info?.found || info.preview || seenTurn.current === (lastTurn?.id ?? null)) return;
-    const hadMeasurement = seenTurn.current !== undefined;
-    seenTurn.current = lastTurn?.id ?? null;
-    setFlash(hadMeasurement && lastTurn && lastTurn.before !== lastTurn.after ? lastTurn : undefined);
-  }, [info?.found, info?.preview, lastTurn]);
-  useEffect(() => {
-    if (!flash) return;
-    const timer = window.setTimeout(() => setFlash(undefined), 2_200);
-    return () => window.clearTimeout(timer);
-  }, [flash]);
-  const flashCells = (tokens: number) => hasUsage ? Math.min(cells, Math.round(tokens * cells / info.windowTokens)) : 0;
-  const flashFrom = flash ? flashCells(flash.before) : 0;
-  const flashTo = flash ? flashCells(flash.after) : 0;
-  const flashColor = flash && changeColor(flash.after - flash.before);
+type Tip = { text: string; anchor: HTMLElement; bucket?: string };
 
+function useTipDismiss(tip: Tip | null, setTip: (tip: Tip | null) => void) {
   useEffect(() => {
     if (!tip) return;
     const dismissOutside = (event: PointerEvent) => {
@@ -472,8 +384,11 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
     };
     document.addEventListener("pointerdown", dismissOutside);
     return () => document.removeEventListener("pointerdown", dismissOutside);
-  }, [tip]);
+  }, [tip, setTip]);
+}
 
+function useTipPosition(tip: Tip | null, tipRef: { current: HTMLElement | null },
+  barRef: { current: HTMLElement | null }, legendFit: number | null, setTip: (tip: Tip | null) => void) {
   useLayoutEffect(() => {
     const node = tipRef.current;
     if (tip === null || !node) return;
@@ -500,7 +415,141 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
     };
-  }, [tip, legendFit]);
+  }, [tip, legendFit, tipRef, barRef, setTip]);
+}
+
+const bucketContrastStyles = `
+@media (prefers-contrast: more) {
+  :root {
+    --cb-65a998: light-dark(#477f71, #65a998);
+    --cb-688eb3: light-dark(#517aa1, #80a0bf);
+    --cb-779ed0: light-dark(#4278be, #779ed0);
+    --cb-7ab4c1: light-dark(#407d8a, #7ab4c1);
+    --cb-876eb2: light-dark(#8167ae, #a593c5);
+    --cb-8aabb3: light-dark(#577c85, #8aabb3);
+    --cb-8ca86e: light-dark(#667e4c, #8ca86e);
+    --cb-9ca4b2: light-dark(#6c778b, #9ca4b2);
+    --cb-a092c9: light-dark(#7c69b5, #a395cb);
+    --cb-a29363: light-dark(#80744d, #aa9c70);
+    --cb-b48daa: light-dark(#9a658c, #b690ac);
+    --cb-b5bc7a: light-dark(#73793d, #b5bc7a);
+    --cb-b67ca5: light-dark(#a45b8e, #bf8cb0);
+    --cb-bc6d76: light-dark(#b45c66, #ca8c94);
+    --cb-bc7f96: light-dark(#aa5e7b, #c38ca1);
+    --cb-c17d67: light-dark(#ae6047, #ca907d);
+    --cb-c5a363: light-dark(#917236, #c5a363);
+    --cb-8e9fb8: light-dark(#607799, #8e9fb8);
+  }
+}
+`;
+
+function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
+  threadId: string;
+  showCompact?: boolean;
+  compactBlocked?: boolean;
+}) {
+  const { info, failed } = useContextWindow(threadId);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLSpanElement | null>(null);
+  const legendRef = useRef<HTMLSpanElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const tipRef = useRef<HTMLSpanElement | null>(null);
+  const detailsId = useId();
+  const tipId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [legendFit, setLegendFit] = useState<number | null>(null);
+  const trackWidth = useTrackWidth(trackRef);
+
+  const hasUsage = info?.found === true;
+  const sourceBuckets = info?.buckets ?? [];
+  const buckets = visibleBuckets(sourceBuckets, true);
+  const detailBuckets = info?.breakdownSource === "bb"
+    ? sourceBuckets.filter(({ name }) => !["other", "unknown", "unattributed"].includes(name))
+    : visibleBuckets(sourceBuckets, true);
+  const history = info?.history ?? [];
+  const remainder = hasUsage
+    ? Math.max(0, info.usedTokens - detailBuckets.reduce((sum, bucket) => sum + bucket.tokens, 0))
+    : 0;
+  if (hasUsage && !info.preview && remainder > 0) {
+    detailBuckets.push({ name: "unattributed", tokens: remainder, percent: remainder / info.windowTokens * 100 });
+  }
+  const hasDetails = detailBuckets.length > 0 || history.length > 0;
+  const caption = buckets.length === 0 && history.length > 0 ? "Activity" : "Details";
+  const source = info?.breakdownSource && BREAKDOWN_SOURCES[info.breakdownSource];
+  const smartLimit = hasUsage ? Math.floor(info.windowTokens * SMART_ZONE_PERCENT / 100) : null;
+  const markerLabel = smartLimit === null ? null
+    : `Smart zone ${SMART_ZONE_PERCENT}% · ${exactTokens.format(smartLimit)}`;
+  const usedPercent = hasUsage ? info.usedPercent : 0;
+  const usedPercentColor = usedPercent >= SMART_ZONE_PERCENT
+    ? "var(--diff-removed, #df6973)"
+    : usedPercent >= SMART_ZONE_WARNING_PERCENT
+      ? "color-mix(in srgb, #c4822c 70%, var(--foreground))"
+      : undefined;
+  const { cells, filledCells, segments, uncoloredCells } = trackGeometry(buckets, trackWidth, usedPercent);
+  const lastTurn = info?.lastTurnChange;
+  const lastTurnChange = lastTurn ? lastTurn.after - lastTurn.before : undefined;
+  const status = failed ? "Unavailable" : info === null ? "Loading…" : "No usage data";
+  const summary = hasUsage
+    ? `${exactTokens.format(info.usedTokens)} of ${exactTokens.format(info.windowTokens)} tokens · ${exactTokens.format(info.remainingTokens)} free${info.usageEstimated ? " · Estimated usage" : ""}`
+    : "Context usage is available when the provider sends a measurement";
+  const hiddenByFit = hiddenTotals(buckets, hasUsage, Boolean(info?.preview), info?.usedTokens ?? 0);
+  const controlLabel = (tokens: number) => tokens > 0 ? `+${formatCompact(tokens)}` : caption;
+  const controls = hiddenByFit.map(controlLabel);
+  const legendSignature = JSON.stringify([controls, buckets]);
+  useLayoutEffect(() => {
+    const legend = legendRef.current;
+    const measure = measureRef.current;
+    if (!legend || !measure) return;
+
+    const fit = () => setLegendFit(legendFitCount(legend, measure));
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(legend);
+    observer.observe(measure);
+    return () => observer.disconnect();
+  }, [legendSignature]);
+
+  const visibleBucketsInLegend = legendFit === null ? buckets : buckets.slice(0, legendFit);
+  const hiddenTokens = hiddenByFit[visibleBucketsInLegend.length];
+  const hiddenLabel = hiddenTokens > 0
+    ? `${exactTokens.format(hiddenTokens)} hidden tokens${info?.attribution === "estimated" ? " (estimated)" : ""}`
+    : undefined;
+  const showDetails = hasDetails && detailsOpen;
+
+  useDetailsDismiss(showDetails, detailsRef, moreRef, setDetailsOpen);
+
+  const [tip, setTip] = useState<Tip | null>(null);
+  const clearTrackTip = ({ currentTarget }: { currentTarget: HTMLElement }) => {
+    setTip((current) => current?.anchor === currentTarget ? null : current);
+  };
+  const uncoloredTokens = Math.max(0, (info?.usedTokens ?? 0) - segments.reduce((total, bucket) => total + bucket.tokens, 0));
+  const remainderActive = tip?.bucket !== undefined && !segments.some((bucket) => bucket.name === tip.bucket);
+  const highlightTrack = tip?.bucket && (!remainderActive || uncoloredCells > 0);
+  const hiddenActive = Boolean(tip?.bucket && !visibleBucketsInLegend.some((bucket) => bucket.name === tip.bucket));
+  const seenTurn = useRef<string | null | undefined>(undefined);
+  const [flash, setFlash] = useState<ContextWindowInfo["lastTurnChange"]>();
+  const [compactError, setCompactError] = useState("");
+  useEffect(() => {
+    if (!info?.found || info.preview || seenTurn.current === (lastTurn?.id ?? null)) return;
+    const hadMeasurement = seenTurn.current !== undefined;
+    seenTurn.current = lastTurn?.id ?? null;
+    setFlash(hadMeasurement && lastTurn && lastTurn.before !== lastTurn.after ? lastTurn : undefined);
+  }, [info?.found, info?.preview, lastTurn]);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(() => setFlash(undefined), 2_200);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+  const flashCells = (tokens: number) => hasUsage ? Math.min(cells, Math.round(tokens * cells / info.windowTokens)) : 0;
+  const flashFrom = flash ? flashCells(flash.before) : 0;
+  const flashTo = flash ? flashCells(flash.after) : 0;
+  const flashColor = flash && changeColor(flash.after - flash.before);
+
+  useTipDismiss(tip, setTip);
+  useTipPosition(tip, tipRef, barRef, legendFit, setTip);
 
   const tipProps = (text: string, bucket?: string) => ({
     title: "",
@@ -526,6 +575,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         <ColorSquare color={meta.color} />
         <span style={{ color: active ? meta.color : undefined }}>{label}</span>
         <span className="tabular-nums text-muted-foreground">{formatCompact(bucket.tokens)}</span>
+        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 11, fontWeight: 400 }}>{formatPercent(bucket.percent)}</span>
       </span>
     );
   };
@@ -542,7 +592,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         }
       }}
       title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}>
-      <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}</style>
+      <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}{bucketContrastStyles}</style>
       <div className="flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring">
         <span className="flex items-baseline justify-between gap-3">
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
@@ -615,15 +665,23 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
             ) : null}
           </span>
           {markerLabel === null ? null : (
-            <button type="button" aria-label={markerLabel} {...tipProps(markerLabel)}
-              className="rounded-sm focus-visible:outline focus-visible:outline-ring"
-              style={{ position: "absolute", top: "50%", left: `${SMART_ZONE_PERCENT}%`, width: 5, height: 24,
-                padding: 0, border: 0, background: "transparent", transform: "translate(-50%, -50%)", zIndex: 10 }}>
-              <span data-marker="" aria-hidden="true"
-                style={{ display: "block", position: "absolute", left: "50%", top: 5, bottom: 5, width: MARKER_WIDTH_PX,
-                  transform: "translateX(-50%)", backgroundColor: "var(--diff-removed, #df6973)", borderRadius: 1,
-                  boxShadow: "0 0 0 .5px var(--background)" }} />
-            </button>
+            <>
+              <button type="button" aria-label={markerLabel} {...tipProps(markerLabel)}
+                className="rounded-sm focus-visible:outline focus-visible:outline-ring"
+                style={{ position: "absolute", top: "50%", left: `${SMART_ZONE_PERCENT}%`, width: 5, height: 24,
+                  padding: 0, border: 0, background: "transparent", transform: "translate(-50%, -50%)", zIndex: 10 }}>
+                <span data-marker="" aria-hidden="true"
+                  style={{ display: "block", position: "absolute", left: "50%", top: 5, bottom: 5, width: MARKER_WIDTH_PX,
+                    transform: "translateX(-50%)", backgroundColor: "var(--diff-removed, #df6973)", borderRadius: 1,
+                    boxShadow: "0 0 0 .5px var(--background)" }} />
+              </button>
+              <span aria-hidden="true"
+                style={{ position: "absolute", left: `${SMART_ZONE_PERCENT}%`, top: -10, transform: "translateX(-50%)",
+                  fontSize: 9, lineHeight: 1, whiteSpace: "nowrap", pointerEvents: "none",
+                  color: "color-mix(in srgb, var(--diff-removed, #df6973) 60%, var(--muted-foreground))" }}>
+                {SMART_ZONE_PERCENT}%
+              </span>
+            </>
           )}
         </span>
         {hasDetails ? (
@@ -631,7 +689,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
             <span aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0 overflow-hidden">
               <span ref={measureRef} className="inline-flex w-max whitespace-nowrap">
                 {buckets.map((bucket) => legendItem(bucket, true))}
-                <span className="inline-flex shrink-0 tabular-nums" style={{ fontSize: 11, fontWeight: 400 }}>
+                <span className="inline-flex shrink-0 tabular-nums" style={{ fontSize: 11, fontWeight: 400, border: "1px solid transparent", borderRadius: 3, padding: "0 4px" }}>
                   {controls.map((label, index) => <span key={index}>{label}</span>)}
                 </span>
               </span>
@@ -641,7 +699,8 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
               <button ref={moreRef} type="button" aria-expanded={showDetails}
                   aria-label={hiddenLabel ? `Context breakdown, ${hiddenLabel}` : "Context breakdown"} title={hiddenLabel} aria-controls={showDetails ? detailsId : undefined}
                   className="ml-auto shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 text-inherit tabular-nums hover:text-foreground aria-expanded:text-foreground focus-visible:outline focus-visible:outline-ring focus-visible:-outline-offset-1"
-                  style={{ fontSize: 11, fontWeight: 400, color: hiddenActive ? "var(--foreground)" : undefined }}
+                  style={{ fontSize: 11, fontWeight: 400, color: hiddenActive ? "var(--foreground)" : undefined,
+                    border: "1px solid var(--border, rgba(255,255,255,.22))", borderRadius: 3, padding: "0 4px" }}
                   onClick={() => { setTip(null); setDetailsOpen(!detailsOpen); }}>
                   {controlLabel(hiddenTokens)}
                 </button>

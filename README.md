@@ -1,12 +1,12 @@
 # Context Bar
 
-A context meter above the [BB](https://getbb.app/) composer. See how much of the model’s window is full and what is taking up space.
+A context meter above the [BB](https://getbb.app/) composer. Check how much room is left in the current conversation before adding a large prompt or asking the model to read more files. Open the breakdown to see what takes up the most space.
 
 [Русская версия](README.ru.md)
 
 ![Context Bar showing the model’s window and its color-coded categories](screenshots/context.png)
 
-## Install
+## Install the published release
 
 Requires BB 0.52 and plugin SDK 0.6.343 or later.
 
@@ -14,19 +14,20 @@ Requires BB 0.52 and plugin SDK 0.6.343 or later.
 bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.1.0
 ```
 
-Open an existing BB thread and look above the composer. Hover the meter for exact token counts and the per-category breakdown. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
+Open an existing BB thread and look above the composer. The sections below describe the current source version. Use the build instructions to try these changes locally. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
 
 ## Read the meter
 
 - The left side shows fill and tokens used. The right side shows the window size.
-- The red mark sits at **50%** of the window. It is a visual guide; model limits and compaction thresholds come from the provider.
-- With category data, the colored segments and labels run in the same order, largest first. Every segment is a share of the full window. When BB has no category breakdown for a provider, the meter estimates categories from thread events; categories with no data are simply not shown.
+- The thin mark shows **50%** of the model window as a visual guide. The provider controls the model limit and when compaction happens. Around the mark, the percentage has extra precision.
+- Colored segments show each visible category’s share of the full window. Categories too small to fill a stripe share an occupied section. Free space is shown in gray.
+- Hover or focus a label, or tap it on mobile, to highlight its segment and see the exact count used by the breakdown. Open **+tokens** or **Details** for the full breakdown. The **+** number is the sum of occupied tokens whose labels are hidden.
 
 ### Categories
 
 - **Prompt** groups system instructions, project rules, permissions, and environment context.
-- **Tools** covers definitions and arguments. **Outputs** covers ordinary tool results.
-- **MCP** groups visible MCP definitions, instructions, calls, and results.
+- **Schemas** covers tool definitions. **Calls** covers tool invocations and arguments. **Outputs** covers tool results.
+- MCP definitions, instructions, calls, and results can appear as separate categories.
 - **Skills**, **Plugins**, and **Memory** cover the catalog, instructions, or text visible in the recorded context.
 - **Chat** covers user and assistant messages. **Reasoning** and **Summary** appear when the source exposes them separately. **Agents** measures instructions about agent roles, even in a turn that spawned no agents.
 
@@ -34,7 +35,7 @@ Open an existing BB thread and look above the composer. Hover the meter for exac
 
 BB’s context telemetry provides the overall token count and window capacity. When the provider supplies matching categories, the meter uses them. For Codex, Agentastic, and Mistral Vibe, matching logs on the BB server machine can provide an estimated breakdown. The optional [`cw-inspect` CLI](https://github.com/androidZzT/context-window-inspector) can fill in missing usage for supported Codex-style logs and supply cache details. To use a nondefault Codex session directory, set `CONTEXT_BAR_CODEX_DIR` for the BB server.
 
-Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. When no provider breakdown or local log matches, the meter estimates categories from up to 300 recent BB thread events. Categories without data are listed as unavailable rather than shown as zero. The plugin returns aggregates and does not send prompt text or session files to another service.
+Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. When no provider breakdown or local log matches, the details show the share of observed text bytes from up to 300 recent BB thread events. These shares describe recent activity separately from the token meter. Unattributed tokens appear on their own line. The plugin returns aggregates and does not send prompt text or session files to another service.
 
 ## References
 
@@ -52,4 +53,4 @@ npm run build
 npm test
 ```
 
-[MIT + NO CLAUDE license](LICENSE): MIT terms plus a prohibition on use with Claude products.
+[MIT + NO CLAUDE license](LICENSE) · [0xProto font license](licenses/0xProto-OFL.txt)

@@ -1,7 +1,7 @@
 {
   "name": "bb-plugin-context-bar",
   "version": "0.1.0",
-  "description": "Context meter above the BB composer: see how full a thread’s context window is and what fills it.",
+  "description": "Context meter above the BB composer: how full the thread’s context window is, with an estimated breakdown of what fills it.",
   "license": "MIT AND LicenseRef-No-Claude",
   "type": "module",
   "repository": {
@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "bb plugin build .",
+    "build": "bb plugin build . && node scripts/normalize-source-map.mjs",
     "test": "node tests/composer.cjs . && node tests/server.mjs ./dist/server.js"
   },
   "engines": {
@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "Context Bar",
-    "description": "See how full a thread’s context window is and what fills it — prompt, skills, plugins, memory, MCP, tools, outputs, and chat. Reported by BB when available, estimated otherwise.",
+    "description": "See how much context is left in a BB conversation and what fills it. The meter above the composer shows token usage, model capacity, and a breakdown by category when available.",
     "branding": {
       "icon": "Gauge"
     },

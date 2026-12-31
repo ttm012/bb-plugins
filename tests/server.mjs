@@ -21,6 +21,37 @@ await setup({
 });
 
 const baseUsage = { usedTokens: 3600, modelContextWindow: 8000, estimated: false };
+let finishDetails;
+let finishUsage;
+let usageRequests = 0;
+context = () => {
+  usageRequests += 1;
+  return new Promise(resolve => { finishUsage = () => resolve({ usage: baseUsage }); });
+};
+get = () => new Promise(resolve => { finishDetails = () => resolve({ providerId: "codex" }); });
+events = async () => [];
+const full = handler({ threadId: "progressive" });
+const quick = handler({ threadId: "progressive", summaryOnly: true });
+assert.equal(usageRequests, 1);
+finishUsage();
+const preview = await quick;
+assert.equal(preview.usedTokens, 3600);
+assert.deepEqual(preview.buckets, []);
+await new Promise(resolve => setImmediate(resolve));
+finishDetails();
+assert.equal((await full).usedTokens, 3600);
+assert.equal(usageRequests, 1);
+get = async () => ({ providerId: "codex" });
+for (const [usedTokens, modelContextWindow] of [[3600, 4000], [400, 4000]]) {
+  context = async () => ({ usage: { ...baseUsage, usedTokens, modelContextWindow } });
+  for (const summaryOnly of [true, false]) {
+    const fresh = await handler({ threadId: "progressive", summaryOnly });
+    assert.equal(fresh.usedTokens, usedTokens);
+    assert.equal(fresh.windowTokens, modelContextWindow);
+    assert.equal(fresh.usedPercent, usedTokens / modelContextWindow * 100);
+  }
+}
+
 const snapshot = {
   usedTokens: 3600, contextWindowTokens: 8000, estimated: false,
   capturedAt: "2026-12-30T18:00:00.000Z", providerSessionId: "native", model: "test",
@@ -37,6 +68,7 @@ events = async () => { throw Error("no timeline calls expected"); };
 let info = await handler({ threadId: "native" });
 assert.equal(info.usedPercent, 45);
 assert.equal(info.attribution, "reported");
+assert.equal(info.breakdownSource, "bb");
 assert.equal(info.buckets.length, 2);
 assert.equal(info.buckets[0].tokens, 2300);
 assert.ok(rpcContract.contextWindow.output.safeParse(info).success);
@@ -52,7 +84,7 @@ events = async () => {
       result: "finding",
     } } },
     { type: "item/completed", data: { item: {
-      type: "commandExecution", command: "cat foo/SKILL.md", aggregatedOutput: "instruction",
+      type: "commandExecution", command: "echo SKILL.md", aggregatedOutput: "SKILL.md",
     } } },
     { type: "client/turn/requested", data: { input: [{ type: "text", text: "проверка" }] } },
   ];
@@ -64,11 +96,27 @@ assert.deepEqual(first, second);
 assert.equal(calls, 2);
 assert.equal(first.found, true);
 assert.equal(first.usageEstimated, true);
-assert.equal(first.attribution, "estimated");
-assert.ok(first.buckets.some(({ name }) => name === "mcp_outputs"));
-assert.ok(first.buckets.some(({ name }) => name === "skills"));
-assert.ok(Math.abs(first.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0) - 3600) <= 1);
-assert.deepEqual(first.history, []);
+assert.equal(first.attribution, null);
+assert.deepEqual(first.buckets, []);
+assert.equal(first.usedTokens, 3600);
+assert.ok(first.history.some(({ name }) => name === "mcp_outputs"));
+assert.ok(first.history.some(({ name }) => name === "tool_results"));
+assert.ok(!first.history.some(({ name }) => name === "skills"));
+
+events = async () => [
+  { type: "item/completed", data: { item: { type: "fileRead", path: "foo/SKILL.md", content: "instructions" } } },
+];
+info = await handler({ threadId: "confirmed-skill-read" });
+assert.deepEqual(info.buckets, []);
+assert.deepEqual(info.history, [
+  { name: "tool_calls", percent: 50 },
+  { name: "skills", percent: 50 },
+]);
+
+events = async () => [{ type: "client/turn/requested", data: { input: [{ type: "text", text: "ok" }] } }];
+info = await handler({ threadId: "one-event" });
+assert.deepEqual(info.buckets, []);
+assert.deepEqual(info.history, [{ name: "messages", percent: 100 }]);
 
 context = async () => ({ usage: null });
 events = async () => [];
@@ -119,7 +167,7 @@ info = await handler({ threadId: "first-request" });
 assert.equal(info.firstInput.tokens, 5000);
 assert.equal(info.firstInput.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0), 5000);
 assert.deepEqual(info.firstInput.buckets.map(({ name }) => name).sort(), [
-  "developer_or_mode_instructions", "mcp_or_dynamic_tools", "memory_files",
+  "developer_or_mode_instructions", "mcp_tools", "memory_files",
   "messages", "skills", "system_or_base_instructions", "system_tools",
 ]);
 const expectedBytes = [base, "Rules ", "<skills_instructions>skill list</skills_instructions>",
@@ -132,6 +180,8 @@ assert.ok(Math.abs(baseEstimate - expectedBase) <= 1);
 const chatEstimate = info.firstInput.buckets.find(({ name }) => name === "messages").tokens;
 assert.ok(Math.abs(chatEstimate - 5000 * Buffer.byteLength("hello") / expectedBytes) <= 1);
 assert.ok(info.buckets.some(({ name }) => name === "mcp_outputs"));
+assert.ok(info.buckets.some(({ name }) => name === "mcp_calls"));
+assert.equal(info.breakdownSource, "rollout");
 assert.ok(!info.firstInput.buckets.some(({ name }) => name === "mcp_outputs" || name === "tool_results"));
 assert.ok(rpcContract.contextWindow.output.safeParse(info).success);
 console.log("Passed: first-request input, tool schemas, prompt deduplication, and output exclusion");

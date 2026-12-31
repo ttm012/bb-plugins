@@ -34,6 +34,7 @@ const contextWindowSchema = z.object({
   buckets: z.array(bucketSchema),
   attribution: z.enum(["reported", "estimated"]).nullable(),
   usageEstimated: z.boolean(),
+  breakdownSource: z.enum(["bb", "rollout", "vibe", "inspector"]).optional(),
   history: z.array(z.object({ name: z.string(), percent: z.number() })),
   firstInput: z.object({ tokens: z.number(), buckets: z.array(bucketSchema) }).nullable(),
   updatedAt: z.string(),
@@ -42,7 +43,7 @@ export type ContextWindowInfo = z.infer<typeof contextWindowSchema>;
 
 export const rpcContract = defineRpcContract({
   contextWindow: {
-    input: z.object({ threadId: z.string().trim().min(1).max(200) }),
+    input: z.object({ threadId: z.string().trim().min(1).max(200), summaryOnly: z.boolean().optional() }),
     output: contextWindowSchema,
   },
 });
@@ -202,9 +203,13 @@ function asItem(value: unknown): LogItem | undefined {
   }
 }
 
+function withoutBase64(text: string): string {
+  return text.replace(/[A-Za-z0-9+/=]{500,}/g, "");
+}
+
 function addWeight(weights: Weights, name: string, value: unknown) {
   if (value == null) return;
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+  const text = withoutBase64(typeof value === "string" ? value : JSON.stringify(value) ?? "");
   if (text.trim() === "") return;
   weights.set(name, (weights.get(name) ?? 0) + Buffer.byteLength(text));
 }
@@ -217,7 +222,7 @@ function addInstructions(weights: Weights, name: string, text: string) {
     tools: "system_tools",
     mcp_server_instructions: "mcp_server_instructions",
     plugins_instructions: "plugins",
-    apps_instructions: "mcp_or_dynamic_tools",
+    apps_instructions: "app_instructions",
     custom_agents: "custom_agents",
     multi_agent_role: "custom_agents",
   };
@@ -262,7 +267,7 @@ function addLogItem(
   switch (item.type) {
     case "function_call":
     case "custom_tool_call": {
-      const kind = toolKind(item.namespace ?? item.name, item.arguments ?? item.input);
+      const kind = toolKind(item.namespace, item.name, item.server);
       if (callId) calls.set(callId, kind);
       addWeight(weights, kind === "mcp" ? "mcp_calls" : "tool_calls", item.arguments ?? item.input ?? item.name);
       return;
@@ -271,7 +276,7 @@ function addLogItem(
     case "custom_tool_call_output": {
       const kind = calls.get(callId);
       calls.delete(callId);
-      addWeight(weights, kind === "skill" ? "skills" : kind === "mcp" ? "mcp_outputs" : "tool_results", item.output);
+      addWeight(weights, kind === "mcp" ? "mcp_outputs" : "tool_results", item.output);
       return;
     }
     case "reasoning":
@@ -332,8 +337,8 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
     const weights = new Map(items);
     addInstructions(weights, "system_or_base_instructions", baseInstructions);
     for (const schema of defs.values()) {
-      const kind = toolKind(schema.namespace ?? schema.name);
-      addWeight(weights, kind === "mcp" ? "mcp_or_dynamic_tools" : "system_tools", schema);
+      const kind = toolKind(schema.namespace, schema.name, schema.server);
+      addWeight(weights, kind === "mcp" ? "mcp_tools" : "system_tools", schema);
     }
     return weights;
   };
@@ -404,15 +409,10 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
 
 const REFRESH_MS = 30_000;
 
-function toolKind(name: unknown, argumentsValue: unknown = "", server?: unknown) {
-  if (
-    (typeof server === "string" && server.length > 0) ||
-    /^(?:mcp__|mcp:)/i.test(String(name ?? ""))
-  ) return "mcp";
-  const args = typeof argumentsValue === "string"
-    ? argumentsValue
-    : JSON.stringify(argumentsValue) ?? "";
-  return /\bSKILL\.md\b/i.test(args) ? "skill" : "tool";
+function toolKind(namespace: unknown, name: unknown, server?: unknown) {
+  const prefix = /^(?:mcp__|mcp:)/i;
+  return (typeof server === "string" && server.length > 0) ||
+    prefix.test(String(namespace ?? "")) || prefix.test(String(name ?? "")) ? "mcp" : "tool";
 }
 
 async function findRollout(id: string): Promise<string | null> {
@@ -502,10 +502,26 @@ function toContextWindowInfo(
         : null,
     buckets,
     attribution: buckets.length > 0 ? "estimated" : null,
+    breakdownSource: "inspector",
     usageEstimated: false,
     history: [],
     firstInput: null,
     updatedAt: new Date().toISOString(),
+  };
+}
+
+function slimInspectorReport(report: RawInspectorReport): RawInspectorReport {
+  return {
+    session_id: report.session_id,
+    model: report.model,
+    context_usage: report.context_usage,
+    exact_usage: report.exact_usage ? { latest: report.exact_usage.latest } : undefined,
+    estimated_cost: report.estimated_cost ? { latest: report.estimated_cost.latest } : undefined,
+    observable_buckets: (report.observable_buckets ?? []).map((bucket) => ({
+      name: bucket.name,
+      estimated_tokens: bucket.estimated_tokens,
+      estimated_window_percent: bucket.estimated_window_percent,
+    })),
   };
 }
 
@@ -515,6 +531,7 @@ export default async function plugin(bb: BbPluginApi) {
   const sessionByThread = new Map<string, { id: string; path: string }>();
   const infoCache = new Map<string, { at: number; info: ContextWindowInfo }>();
   const inFlight = new Map<string, Promise<ContextWindowInfo>>();
+  const usageInFlight = new Map<string, Promise<NonNullable<NativeUsage> | null>>();
 
   const inspectorCache = new Map<string, { stamp: string; report: RawInspectorReport | null }>();
   const rolloutCache = new Map<string, {
@@ -554,9 +571,10 @@ export default async function plugin(bb: BbPluginApi) {
     const stamp = await stampOf(sessionPath);
     const cached = inspectorCache.get(sessionPath);
     if (stamp !== null && cached !== undefined && cached.stamp === stamp) return cached.report;
-    const report = await runInspector(sessionPath);
+    const raw = await runInspector(sessionPath);
+    const report = raw === null ? null : slimInspectorReport(raw);
     if (stamp !== null && report !== null) {
-      if (inspectorCache.size > 200) inspectorCache.clear();
+      if (inspectorCache.size > 64) inspectorCache.clear();
       inspectorCache.set(sessionPath, { stamp, report });
     }
     return report;
@@ -585,7 +603,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (cached?.id === id && existsSync(cached.path)) return cached.path;
     const path = await findRollout(id);
     if (path !== null) sessionByThread.set(threadId, { id, path });
-    if (sessionByThread.size > 200) sessionByThread.clear();
+    if (sessionByThread.size > 64) sessionByThread.clear();
     return path;
   }
 
@@ -595,7 +613,7 @@ export default async function plugin(bb: BbPluginApi) {
     const weights = new Map<string, number>();
     const add = (name: string, value: unknown) => {
       if (value == null || value === "") return;
-      const text = typeof value === "string" ? value : JSON.stringify(value) ?? "";
+      const text = withoutBase64(typeof value === "string" ? value : JSON.stringify(value) ?? "");
       if (text === "" || text === "[]" || text === "{}") return;
       weights.set(name, (weights.get(name) ?? 0) + Buffer.byteLength(text));
     };
@@ -640,13 +658,13 @@ export default async function plugin(bb: BbPluginApi) {
         switch (item?.type) {
           case "commandExecution":
             add("tool_calls", item.command);
-            add(toolKind("", item.command) === "skill" ? "skills" : "tool_results", item.aggregatedOutput);
+            add("tool_results", item.aggregatedOutput);
             break;
           case "toolCall": {
-            const kind = toolKind(item.tool, item.arguments, item.server);
+            const kind = toolKind(undefined, item.tool, item.server);
             add(kind === "mcp" ? "mcp_calls" : "tool_calls", item.tool);
             add(kind === "mcp" ? "mcp_calls" : "tool_calls", item.arguments);
-            add(kind === "skill" ? "skills" : kind === "mcp" ? "mcp_outputs" : "tool_results",
+            add(kind === "mcp" ? "mcp_outputs" : "tool_results",
               item.result ?? item.error);
             break;
           }
@@ -656,7 +674,8 @@ export default async function plugin(bb: BbPluginApi) {
             break;
           case "fileRead":
             add("tool_calls", item.path);
-            add(toolKind("", item.path) === "skill" ? "skills" : "tool_results", item.content);
+            const isSkill = typeof item.path === "string" && basename(item.path) === "SKILL.md";
+            add(isSkill ? "skills" : "tool_results", item.content);
             break;
           case "fileChange":
             if (Array.isArray(item.changes)) {
@@ -686,7 +705,7 @@ export default async function plugin(bb: BbPluginApi) {
       .map(([name, bytes]) => ({ name, percent: (bytes / total) * 100 }))
       .sort((left, right) => right.percent - left.percent);
     if (newestSeq !== undefined) {
-      if (historyCache.size > 200) historyCache.clear();
+      if (historyCache.size > 64) historyCache.clear();
       historyCache.set(threadId, { seq: newestSeq, history: result });
     }
     return result;
@@ -699,7 +718,7 @@ export default async function plugin(bb: BbPluginApi) {
       const { stdout } = await execFileAsync(
         CW_INSPECT,
         ["codex", "--session", sessionPath, "--json"],
-        { maxBuffer: 32 * 1024 * 1024, timeout: 20_000 },
+        { maxBuffer: 8 * 1024 * 1024, timeout: 20_000 },
       );
       return JSON.parse(stdout) as RawInspectorReport;
     } catch (cause) {
@@ -746,26 +765,26 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
-  function historyToBuckets(
-    history: ContextWindowInfo["history"],
-    info: ContextWindowInfo,
-  ): ContextBucket[] {
-    return history.flatMap(({ name, percent }) => {
-      const tokens = Math.round(info.usedTokens * percent / 100);
-      return tokens > 0 ? [{ name, tokens, percent: tokens / info.windowTokens * 100 }] : [];
-    });
+  function readBbUsage(threadId: string): Promise<NonNullable<NativeUsage> | null> {
+    const pending = usageInFlight.get(threadId);
+    if (pending) return pending;
+
+    const request = bb.sdk.threads.context({ threadId }).then((contextResult) => {
+      const usage = contextResult?.usage;
+      return usage && Number.isFinite(usage.modelContextWindow) && usage.modelContextWindow > 0 &&
+        Number.isFinite(usage.usedTokens) && usage.usedTokens >= 0 ? usage : null;
+    }).catch((cause: unknown) => {
+      bb.log.warn(`thread context lookup failed for ${threadId}: ${String(cause)}`);
+      return null;
+    }).finally(() => usageInFlight.delete(threadId));
+    usageInFlight.set(threadId, request);
+    return request;
   }
 
   async function loadThread(threadId: string): Promise<ContextWindowInfo> {
-    const contextResult = await bb.sdk.threads.context({ threadId }).catch((cause: unknown) => {
-      bb.log.warn(`thread context lookup failed for ${threadId}: ${String(cause)}`);
-      return null;
-    });
-    const usage = contextResult?.usage ?? null;
-    const native = usage && Number.isFinite(usage.modelContextWindow) &&
-      usage.modelContextWindow > 0 && Number.isFinite(usage.usedTokens) && usage.usedTokens >= 0
-      ? usage
-      : null;
+    const native = await readBbUsage(threadId);
+    const previous = matchingContext(threadId, native);
+    if (previous) return previous;
     let info = native === null ? NOT_FOUND : withBbUsage(NOT_FOUND, native);
     const snapshot = native?.snapshot;
     if (snapshot?.usedTokens === info.usedTokens && snapshot.contextWindowTokens === info.windowTokens) {
@@ -781,6 +800,7 @@ export default async function plugin(bb: BbPluginApi) {
           model: snapshot.model,
           sessionId: snapshot.providerSessionId,
           attribution: snapshot.estimated ? "estimated" : "reported",
+          breakdownSource: "bb",
           buckets,
         };
       }
@@ -804,11 +824,11 @@ export default async function plugin(bb: BbPluginApi) {
             } else {
               split = await vibeConversationSplit(vibe.id);
               if (chunkStamp !== null) {
-                if (vibeCache.size > 200) vibeCache.clear();
+                if (vibeCache.size > 64) vibeCache.clear();
                 vibeCache.set(vibe.id, { stamp: chunkStamp, split });
               }
             }
-            info = { ...info, buckets: vibeBuckets(vibe.breakdown, info, split), attribution: "estimated" };
+            info = { ...info, buckets: vibeBuckets(vibe.breakdown, info, split), attribution: "estimated", breakdownSource: "vibe" };
           } else {
             const path = await findSessionFile(threadId, id);
             const report = path === null ? null : await inspectSession(path);
@@ -826,7 +846,7 @@ export default async function plugin(bb: BbPluginApi) {
               } else {
                 breakdown = await readRolloutBreakdown(path, info);
                 if (stamp !== null) {
-                  if (rolloutCache.size > 200) rolloutCache.clear();
+                  if (rolloutCache.size > 64) rolloutCache.clear();
                   rolloutCache.set(path, {
                     stamp, usedTokens: info.usedTokens, windowTokens: info.windowTokens, result: breakdown,
                   });
@@ -834,7 +854,7 @@ export default async function plugin(bb: BbPluginApi) {
               }
               info = { ...info, firstInput: breakdown.firstInput };
               if (breakdown.buckets.length > 0) {
-                info = { ...info, buckets: breakdown.buckets, attribution: "estimated" };
+                info = { ...info, buckets: breakdown.buckets, attribution: "estimated", breakdownSource: "rollout" };
               }
             }
           }
@@ -846,16 +866,7 @@ export default async function plugin(bb: BbPluginApi) {
     info = reconcile(info);
     if (info.buckets.length === 0) {
       try {
-        const history = await recentHistory(threadId);
-        if (info.found && info.usedTokens > 0 && history.length > 0) {
-          info = reconcile({
-            ...info,
-            buckets: historyToBuckets(history, info),
-            attribution: "estimated",
-          });
-        } else {
-          info = { ...info, history };
-        }
+        info = { ...info, history: await recentHistory(threadId) };
       } catch (cause) {
         bb.log.warn(`thread history lookup failed for ${threadId}: ${String(cause)}`);
       }
@@ -863,16 +874,20 @@ export default async function plugin(bb: BbPluginApi) {
     return info;
   }
 
-  function inspectThread(threadId: string): Promise<ContextWindowInfo> {
+  function matchingContext(threadId: string, usage: NativeUsage | null): ContextWindowInfo | undefined {
     const cached = infoCache.get(threadId);
-    if (cached && Date.now() - cached.at < (cached.info.found ? REFRESH_MS : 3_000)) {
-      return Promise.resolve(cached.info);
-    }
+    if (!cached || !usage || usage.snapshot || Date.now() - cached.at >= REFRESH_MS) return;
+    const info = cached.info;
+    if (info.found && info.breakdownSource !== "bb" && info.usedTokens === usage.usedTokens &&
+        info.windowTokens === usage.modelContextWindow && !!info.usageEstimated === !!usage.estimated) return info;
+  }
+
+  function inspectThread(threadId: string): Promise<ContextWindowInfo> {
     const pending = inFlight.get(threadId);
     if (pending) return pending;
     const request = loadThread(threadId).then((info) => {
-      infoCache.set(threadId, { at: Date.now(), info });
-      if (infoCache.size > 200) infoCache.clear();
+      if (infoCache.get(threadId)?.info !== info) infoCache.set(threadId, { at: Date.now(), info });
+      if (infoCache.size > 64) infoCache.clear();
       return info;
     }).finally(() => inFlight.delete(threadId));
     inFlight.set(threadId, request);
@@ -880,10 +895,21 @@ export default async function plugin(bb: BbPluginApi) {
   }
 
   bb.rpc.register(rpcContract, {
-    contextWindow: ({ threadId }) => inspectThread(threadId),
+    contextWindow: async ({ threadId, summaryOnly }) => {
+      if (!summaryOnly) return inspectThread(threadId);
+      const native = await readBbUsage(threadId);
+      return native === null ? NOT_FOUND : matchingContext(threadId, native) ?? withBbUsage(NOT_FOUND, native);
+    },
   });
 
   bb.onDispose(() => {
+    infoCache.clear();
+    usageInFlight.clear();
+    sessionByThread.clear();
+    inspectorCache.clear();
+    rolloutCache.clear();
+    vibeCache.clear();
+    historyCache.clear();
     bb.log.info("disposed");
   });
 }

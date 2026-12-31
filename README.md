@@ -2,7 +2,7 @@
 
 A context meter above the [BB](https://getbb.app/) composer. Check how much room is left in the current conversation before adding a large prompt or asking the model to read more files. Open the breakdown to see what takes up the most space.
 
-**v0.2.0 · Public beta**
+**v0.2.1 · Public beta**
 
 [Русская версия](README.ru.md)
 
@@ -13,7 +13,7 @@ A context meter above the [BB](https://getbb.app/) composer. Check how much room
 Requires BB 0.52 and plugin SDK 0.6.343 or later.
 
 ```sh
-bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.2.0
+bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.2.1
 ```
 
 Open an existing BB thread and look above the composer. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
@@ -28,6 +28,8 @@ Open an existing BB thread and look above the composer. If you have an earlier l
 ### Read the expanded panel
 
 Open **+tokens** or **Details** to expand the panel above the meter. The panel shares the meter’s width and stacks its sections on narrow screens.
+
+![Context Bar expanded panel with first and latest call diagnostics, turn usage, and the context history chart](screenshots/panel.png)
 
 With a matching Codex-style session log, **Latest call** shows model input and an estimated breakdown by source. **First call** shows the initial input and the estimated share of automatically supplied context. **Last turn usage** sums input and output across the recorded calls in the last completed turn. Cached tokens are included in input and shown underneath it. The history chart shows the last call’s input as a share of the window for each recorded turn. Its trend colors follow the 45% and 50% guides, and points after compaction are marked when the log provides the event.
 
@@ -47,6 +49,7 @@ Log estimates distribute the measured tokens by the size of observable blocks. D
 
 ## Versions and credits
 
+- **0.2.1 · Public beta** — refreshed screenshots from the current interface.
 - **0.2.0 · Public beta** — unified details panel, first and latest input diagnostics, turn usage and cache, and context history.
 - **0.1.0 · Initial release** — context meter, category breakdown, and the 50% guide.
 

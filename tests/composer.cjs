@@ -5,7 +5,7 @@ const path = require("node:path");
 const root = path.resolve(process.argv[2] ?? ".");
 const ts = require(path.join(root, "node_modules", "typescript"));
 const source = fs.readFileSync(path.join(root, "app.tsx"), "utf8");
-const { outputText } = ts.transpileModule(source + "\nexport { ContextBar };", {
+const { outputText } = ts.transpileModule(source + "\nexport { ContextBar, STRIPE_PITCH_PX, STRIPE_WIDTH_PX };", {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
 let states;
@@ -21,12 +21,27 @@ vm.runInNewContext(outputText, {
   },
 });
 
+const { STRIPE_PITCH_PX, STRIPE_WIDTH_PX } = mod.exports;
+const TRACK_WIDTH = 308;
+const CELLS = 2 * Math.round((TRACK_WIDTH / STRIPE_PITCH_PX - 1) / 2) + 1;
+const FILLED = Math.round(30 * CELLS / 100);
+const spansFor = (percents) => {
+  let acc = 0, painted = 0;
+  const out = [];
+  for (const percent of percents) {
+    acc += percent * CELLS / 100;
+    const end = Math.min(FILLED, Math.round(acc));
+    if (end > painted) { out.push(end - painted); painted = end; }
+  }
+  return out;
+};
+
 function flat(node) {
   if (Array.isArray(node)) return node.flatMap(flat);
   if (!node || typeof node !== "object") return [];
   return [node, ...flat(node.props?.children)];
 }
-function render(info, open = false, fit = null, trackWidth = 308, flash) {
+function render(info, open = false, fit = null, trackWidth = TRACK_WIDTH, flash) {
   states = [info, false, open, fit, trackWidth, null, flash];
   return flat(mod.exports.ContextBar({ threadId: "test" }));
 }
@@ -46,25 +61,32 @@ const tick = nodes => nodes.find(node => node.props["aria-label"]?.startsWith("S
 const usage = render(base);
 const track = firstTrack(usage);
 assert.deepEqual(labels(track), ["Outputs", "MCP outputs", "Prompt"]);
-assert.equal(parseFloat(track.props.children[1].props.style.width), 31 / 103 * 100);
-assert.deepEqual(widths(track).map(width => Math.round(width * 31 / 100)), [16, 13, 2]);
+assert.equal(parseFloat(track.props.children[1].props.style.width), FILLED / CELLS * 100);
+assert.deepEqual(widths(track).map(width => Math.round(width * FILLED / 100)), spansFor([16, 12, 2]));
 assert.equal(typeof segments(track)[0].props.onMouseEnter, "function");
 assert.ok(track.props.style.maskImage.startsWith("repeating-linear-gradient("));
 assert.ok(track.props.style.maskImage.includes("), linear-gradient("));
+const maskMatch = track.props.style.maskImage.match(/transparent 0 ([\d.]+)%, #000 [\d.]+% ([\d.]+)%, transparent [\d.]+% ([\d.]+)%/);
+assert.ok(maskMatch, "stripe mask carries start/end/step");
+const [startPct, endPct, stepPct] = maskMatch.slice(1).map(Number);
+const stripePx = (endPct - startPct) / 100 * TRACK_WIDTH;
+const gapPx = (stepPct - (endPct - startPct)) / 100 * TRACK_WIDTH;
+assert.ok(Math.abs(stripePx - STRIPE_WIDTH_PX) < 0.05, `stripe ${stripePx}px != ${STRIPE_WIDTH_PX}px`);
+assert.ok(Math.abs(gapPx - (STRIPE_PITCH_PX - STRIPE_WIDTH_PX)) < 0.05, `gap ${gapPx}px != ${STRIPE_PITCH_PX - STRIPE_WIDTH_PX}px`);
 assert.equal(track.props.style.maskComposite, "intersect");
 assert.ok(segments(track).every(segment => !segment.props.style.maskImage && !segment.props.style.minWidth));
 const tinyTrack = firstTrack(render({ ...base, buckets: [
   { name: "tool_results", tokens: 142490, percent: 29.998 },
   { name: "skills", tokens: 10, percent: 0.002 },
 ] }));
-assert.equal(parseFloat(tinyTrack.props.children[1].props.style.width), 31 / 103 * 100);
+assert.equal(parseFloat(tinyTrack.props.children[1].props.style.width), FILLED / CELLS * 100);
 assert.equal(segments(tinyTrack).length, 1);
 const smallTrack = firstTrack(render({ ...base, buckets: [
   { name: "tool_results", tokens: 135850, percent: 28.8 },
   { name: "skills", tokens: 2400, percent: 0.5 },
 ] }));
 assert.equal(segments(smallTrack).length, 1);
-assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 100 / 31) < 1e-8);
+assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 100 / FILLED) < 1e-8);
 const preview = render({ ...base, buckets: [], preview: true });
 assert.ok(preview.some(node => node.props.children === "30%"));
 assert.ok(!preview.some(node => node.props["aria-expanded"] != null));

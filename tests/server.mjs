@@ -93,7 +93,7 @@ const [first, second] = await Promise.all([
   handler({ threadId: "generic" }), handler({ threadId: "generic" }),
 ]);
 assert.deepEqual(first, second);
-assert.equal(calls, 2);
+assert.equal(calls, 3);
 assert.equal(first.found, true);
 assert.equal(first.usageEstimated, true);
 assert.equal(first.attribution, "estimated");

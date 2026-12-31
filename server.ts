@@ -1135,6 +1135,32 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
+  async function readBbTokenUsage(threadId: string): Promise<{ tokens: number; cachedTokens?: number; outputTokens?: number } | null> {
+    try {
+      const events = await bb.sdk.threads.events.list({
+        threadId,
+        types: ["thread/tokenUsage/updated"],
+        order: "desc",
+        limit: 1,
+      });
+      const data = events[0]?.data as { tokenUsage?: { last?: Record<string, unknown> } } | undefined;
+      const last = data?.tokenUsage?.last;
+      if (!last) return null;
+      const input = typeof last.inputTokens === "number" && Number.isFinite(last.inputTokens) ? last.inputTokens : null;
+      const cached = typeof last.cachedInputTokens === "number" && Number.isFinite(last.cachedInputTokens) ? last.cachedInputTokens : null;
+      const output = typeof last.outputTokens === "number" && Number.isFinite(last.outputTokens) ? last.outputTokens : null;
+      const tokens = input === null ? null : cached !== null && cached > input ? input + cached : input;
+      if (tokens === null || tokens <= 0) return null;
+      return {
+        tokens,
+        ...(cached !== null && cached <= tokens ? { cachedTokens: cached } : {}),
+        ...(output !== null ? { outputTokens: output } : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   function readBbUsage(threadId: string): Promise<NonNullable<NativeUsage> | null> {
     const pending = usageInFlight.get(threadId);
     if (pending) return pending;
@@ -1285,6 +1311,12 @@ export default async function plugin(bb: BbPluginApi) {
         if (buckets.length > 0) {
           info = { ...info, buckets, attribution: "estimated", breakdownSource: "thread", history: [] };
         }
+      }
+    }
+    if (info.latestInput === undefined && info.found) {
+      const tokenUsage = await readBbTokenUsage(threadId);
+      if (tokenUsage !== null) {
+        info = { ...info, latestInput: { ...tokenUsage, buckets: info.buckets } };
       }
     }
     return info;

@@ -237,8 +237,10 @@ function formatCompactPercent(value: number) {
   return `${precise}%`;
 }
 
+const smallPercent = new Intl.NumberFormat("en", { maximumSignificantDigits: 1 });
+
 function formatPercent(value: number) {
-  return value > 0 && value < 0.1 ? "<0.1%" : `${value.toFixed(1)}%`;
+  return `${value > 0 && value < 0.1 ? smallPercent.format(value) : value.toFixed(1)}%`;
 }
 
 function ColorSquare({ color }: { color: string }) {

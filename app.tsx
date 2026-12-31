@@ -309,7 +309,7 @@ function InputHistoryChart({ samples }: { samples: NonNullable<ContextWindowInfo
   const points = samples.map((sample, index) => ({
     ...sample,
     percent: sample.tokens / sample.window * 100,
-    x: index * 100 / latest,
+    x: latest === 0 ? 50 : index * 100 / latest,
   }));
   const selected = points[active];
   const path = points.map((point) => `${point.x},${y(point.percent)}`).join(" ");
@@ -389,7 +389,7 @@ function InputHistoryChart({ samples }: { samples: NonNullable<ContextWindowInfo
         </div>
       </div>
       <div role="status" className="mt-1 flex justify-between gap-2 text-muted-foreground" style={{ fontSize: 10 }}>
-        <span>{selection === null ? `Last ${samples.length} turns` : `Sample ${active + 1} of ${samples.length}`}</span>
+        <span>{selection === null ? `Last ${samples.length} ${samples.length === 1 ? "turn" : "turns"}` : `Sample ${active + 1} of ${samples.length}`}</span>
         {afterCompaction && (
           <span>{beforeCompaction
             ? `Across compaction · ${formatCompact(beforeCompaction.tokens)} → ${formatCompact(afterCompaction.tokens)}`
@@ -401,8 +401,8 @@ function InputHistoryChart({ samples }: { samples: NonNullable<ContextWindowInfo
 }
 
 function ModelInput({ info }: { info: ContextWindowInfo }) {
-  const { firstInput, latestInput, lastTurnUsage } = info;
-  if (!firstInput && !latestInput) return null;
+  const { firstInput, latestInput } = info;
+  const lastTurnUsage = info.lastTurnUsage ?? { calls: 0, inputTokens: 0, cachedTokens: null, outputTokens: 0 };
   const setup = firstInput?.buckets.reduce((total, bucket) =>
     total + (SETUP_BUCKETS.has(bucket.name) ? bucket.tokens : 0), 0) ?? 0;
   const buckets = latestInput?.buckets ?? [];
@@ -410,19 +410,19 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
   const otherSources = buckets.slice(3);
   const otherTokens = otherSources.reduce((total, bucket) => total + bucket.tokens, 0);
   const turnInputHistory = info.turnInputHistory ?? [];
+  const chartSamples = turnInputHistory.length > 0
+    ? turnInputHistory
+    : [{ tokens: 0, window: info.windowTokens || 1, afterCompaction: false }];
   return (
     <section aria-label="Model input" className="mb-3">
       <div className="context-input-layout">
         <div className="min-w-0">
-          {latestInput && (
-            <section aria-label="Latest call">
-              <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
-                <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput.tokens)} input tokens</span>
-              </p>
-              {mainSources.length > 0 && (
-                <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
-              )}
-              <InputRows buckets={mainSources} />
+          <section aria-label="Latest call">
+            <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
+              <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput?.tokens ?? 0)} input tokens</span>
+            </p>
+            <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
+            <InputRows buckets={mainSources} />
               {otherSources.length > 0 && (
                 <details className="mt-1">
                   <summary className="cursor-pointer text-muted-foreground">
@@ -434,27 +434,23 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
                 </details>
               )}
             </section>
-          )}
-          {firstInput && (
-            <div className="mt-2 border-t border-border pt-2">
-              <details>
-                <summary className="cursor-pointer font-medium">
-                  <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
-                    <span>First call</span><span className="tabular-nums">{exactTokens.format(firstInput.tokens)} input tokens</span>
-                  </span>
-                </summary>
-                <InputRows buckets={firstInput.buckets} />
-              </details>
-              {setup > 0 && (
-                <p className="m-0 mt-1 flex justify-between gap-2 pl-3 text-muted-foreground">
-                  <span>Automatic context</span><span className="tabular-nums">≈{exactTokens.format(setup)}</span>
-                </p>
-              )}
-            </div>
-          )}
+          <div className="mt-2 border-t border-border pt-2">
+            <details>
+              <summary className="cursor-pointer font-medium">
+                <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
+                  <span>First call</span><span className="tabular-nums">{exactTokens.format(firstInput?.tokens ?? 0)} input tokens</span>
+                </span>
+              </summary>
+              <InputRows buckets={firstInput?.buckets ?? []} />
+            </details>
+            {setup > 0 && (
+              <p className="m-0 mt-1 flex justify-between gap-2 pl-3 text-muted-foreground">
+                <span>Automatic context</span><span className="tabular-nums">≈{exactTokens.format(setup)}</span>
+              </p>
+            )}
+          </div>
         </div>
-        {lastTurnUsage && (
-          <section aria-label="Last turn usage" className="context-turn-usage min-w-0">
+        <section aria-label="Last turn usage" className="context-turn-usage min-w-0">
             <p className="m-0 flex flex-wrap justify-between gap-x-2 font-medium">
               <span>Last turn usage</span><span className="text-muted-foreground">{lastTurnUsage.calls} {lastTurnUsage.calls === 1 ? "call" : "calls"}</span>
             </p>
@@ -462,24 +458,21 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
               <div>
                 <dt className="text-muted-foreground">Input</dt>
                 <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.inputTokens)}</dd>
-                {lastTurnUsage.cachedTokens !== null && (
+                {lastTurnUsage.cachedTokens !== null && lastTurnUsage.inputTokens > 0 && (
                   <dd className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
                     {exactTokens.format(lastTurnUsage.cachedTokens)} cached · {formatPercent(lastTurnUsage.cachedTokens / lastTurnUsage.inputTokens * 100)}
                     <br />{exactTokens.format(lastTurnUsage.inputTokens - lastTurnUsage.cachedTokens)} uncached
                   </dd>
                 )}
               </div>
-              {lastTurnUsage.outputTokens !== null && (
-                <div>
-                  <dt className="text-muted-foreground">Output</dt>
-                  <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens)}</dd>
-                </div>
-              )}
+              <div>
+                <dt className="text-muted-foreground">Output</dt>
+                <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens ?? 0)}</dd>
+              </div>
             </dl>
           </section>
-        )}
       </div>
-      {turnInputHistory.length > 1 && <InputHistoryChart samples={turnInputHistory} />}
+      <InputHistoryChart samples={chartSamples} />
     </section>
   );
 }
@@ -731,7 +724,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
   if (hasUsage && !info.preview && remainder > 0) {
     detailBuckets.push({ name: "unattributed", tokens: remainder, percent: remainder / info.windowTokens * 100 });
   }
-  const hasDetails = detailBuckets.length > 0 || history.length > 0 || Boolean(info?.firstInput || info?.latestInput);
+  const hasDetails = !info?.preview && (hasUsage || detailBuckets.length > 0 || history.length > 0 || Boolean(info?.firstInput || info?.latestInput));
   const caption = buckets.length === 0 && history.length > 0 ? "Activity" : "Details";
   const source = info?.breakdownSource && BREAKDOWN_SOURCES[info.breakdownSource];
   const smartLimit = hasUsage ? Math.floor(info.windowTokens * SMART_ZONE_PERCENT / 100) : null;
@@ -995,8 +988,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
             style={{ marginBottom: 6, maxHeight: "min(65dvh, 520px, var(--context-panel-room, 520px))", containerType: "inline-size" }}
             tabIndex={0}>
             {info && <ModelInput info={info} />}
-            <details open={!(info?.firstInput || info?.latestInput)}
-              className={info?.firstInput || info?.latestInput ? "border-t border-border pt-2" : undefined}>
+            <details className="border-t border-border pt-2">
               <summary className="cursor-pointer font-medium">Context breakdown</summary>
               {lastTurnChange !== undefined ? (
                 <p className="m-0 mt-1 flex justify-between gap-2">

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { definePluginApp, useComposer, useRpc } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, useComposer, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import type { ContextBucket, ContextWindowInfo, rpcContract } from "./server";
 
 function useContextWindow(threadId: string) {
@@ -96,11 +96,17 @@ const MARKER_WIDTH_PX = 1.5;
 const REMAINDER_COLOR = "#8e9fb8";
 const STRIPE_PITCH_PX = 5;
 // Each cell reserves half a gap on either side, including at the track edges.
-function stripeMask(cells: number) {
+function stripeMask(cells: number, showMarker: boolean) {
   const step = 100 / cells;
   const start = step * .28;
   const end = step - start;
-  return `repeating-linear-gradient(to right, transparent 0 ${start}%, #000 ${start}% ${end}%, transparent ${end}% ${step}%)`;
+  const stripes = `repeating-linear-gradient(to right, transparent 0 ${start}%, #000 ${start}% ${end}%, transparent ${end}% ${step}%)`;
+  if (!showMarker) return stripes;
+
+  // The marker replaces the center cell, leaving the neighboring stripes whole.
+  const left = SMART_ZONE_PERCENT - step / 2;
+  const right = SMART_ZONE_PERCENT + step / 2;
+  return `${stripes}, linear-gradient(to right, #000 0 ${left}%, transparent ${left}% ${right}%, #000 ${right}% 100%)`;
 }
 
 const BREAKDOWN_SOURCES = {
@@ -167,6 +173,62 @@ const changeStyles = `
   [data-context-turn-change] { animation: none }
 }`;
 
+const compactStyles = `
+.context-bar-compact {
+  --compact-color: light-dark(#895815, #edbf7c);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 24px;
+  padding: 0 4px 0 19px;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--compact-color);
+  background: transparent;
+}
+.context-bar-compact svg {
+  position: absolute;
+  inset: 0 auto 0 4px;
+  margin: auto 0;
+}
+.context-bar-compact::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  border: 1px solid color-mix(in srgb, var(--compact-color) 39%, transparent);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--compact-color) 11%, transparent);
+  pointer-events: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.context-bar-compact[data-in-zone="true"] {
+  --compact-color: light-dark(#a13c45, #efa1a8);
+}
+.context-bar-compact:hover:enabled::before {
+  background: color-mix(in srgb, var(--compact-color) 22%, transparent);
+  border-color: color-mix(in srgb, var(--compact-color) 62%, transparent);
+}
+.context-bar-compact:focus-visible {
+  outline: 2px solid var(--compact-color);
+  outline-offset: 2px;
+}
+.context-bar-compact:disabled:not([aria-busy="true"]) { opacity: .58 }
+@keyframes context-bar-compact-reveal {
+  from { box-shadow: 0 0 0 1px color-mix(in srgb, var(--compact-color) 34%, transparent) }
+  to { box-shadow: 0 0 0 2px transparent }
+}
+@keyframes context-bar-compact-spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: no-preference) {
+  .context-bar-compact::before { animation: context-bar-compact-reveal 680ms ease-out }
+  .context-bar-compact[aria-busy="true"] svg { animation: context-bar-compact-spin 850ms linear infinite }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-bar-compact::before { transition: none }
+}`;
+
 function formatCompactPercent(value: number) {
   const rounded = Math.round(value);
   if (rounded !== SMART_ZONE_PERCENT || value === SMART_ZONE_PERCENT) return `${rounded}%`;
@@ -186,7 +248,67 @@ function ColorSquare({ color }: { color: string }) {
   );
 }
 
-function ContextBar({ threadId }: { threadId: string }) {
+function CompactContext({ threadId, usedPercent, blocked, onError }: {
+  threadId: string;
+  usedPercent: number;
+  blocked: boolean;
+  onError: (message: string) => void;
+}) {
+  const { threads } = useSdk();
+  const request = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  const compact = async () => {
+    if (blocked || request.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    request.current = controller;
+    setBusy(true);
+    onError("");
+    try {
+      const result = await threads.compact({ threadId, signal });
+      if (result.progress === "in-progress") {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 1_000));
+          if (signal.aborted) return;
+          const { status } = await threads.get({ threadId, signal });
+          if (status === "idle") return;
+          if (status === "error") throw new Error("Compaction failed");
+        }
+        onError("Compaction is still running. Check the thread for updates.");
+      }
+    } catch {
+      if (!signal.aborted) onError("Couldn't compact context. Try again when the thread is idle.");
+    } finally {
+      request.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
+  };
+
+  if (usedPercent < SMART_ZONE_WARNING_PERCENT && !busy) return null;
+  const label = busy ? "Compacting context" : blocked ? "Compact context when the thread is idle" : "Compact context";
+  return (
+    <button type="button" className="context-bar-compact" title={label} aria-label={label}
+      aria-busy={busy} data-in-zone={usedPercent >= SMART_ZONE_PERCENT}
+      disabled={busy || blocked} onClick={compact}>
+      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none"
+        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+        {busy
+          ? <path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5" />
+          : <path d="m3 3 3 3m0-3v3H3m10 7-3-3m0 3v-3h3" />}
+      </svg>
+      <span>compact</span>
+    </button>
+  );
+}
+
+function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
+  threadId: string;
+  showCompact?: boolean;
+  compactBlocked?: boolean;
+}) {
   const { info, failed } = useContextWindow(threadId);
   const barRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLSpanElement | null>(null);
@@ -235,7 +357,8 @@ function ContextBar({ threadId }: { threadId: string }) {
       ? "color-mix(in srgb, #c4822c 70%, var(--foreground))"
       : undefined;
   const usedWidth = Math.min(100, usedPercent);
-  const cells = Math.max(1, Math.round((trackWidth ?? 320) / STRIPE_PITCH_PX));
+  const targetCells = (trackWidth ?? 320) / STRIPE_PITCH_PX;
+  const cells = 2 * Math.round((targetCells - 1) / 2) + 1;
   const filledCells = Math.round(usedWidth * cells / 100);
   const cellsPerPercent = usedPercent > 0 ? usedWidth * cells / (usedPercent * 100) : 0;
   let accumulated = 0;
@@ -323,6 +446,7 @@ function ContextBar({ threadId }: { threadId: string }) {
   const hiddenActive = Boolean(tip?.bucket && !visibleBucketsInLegend.some((bucket) => bucket.name === tip.bucket));
   const seenTurn = useRef<string | null | undefined>(undefined);
   const [flash, setFlash] = useState<ContextWindowInfo["lastTurnChange"]>();
+  const [compactError, setCompactError] = useState("");
   useEffect(() => {
     if (!info?.found || info.preview || seenTurn.current === (lastTurn?.id ?? null)) return;
     const hadMeasurement = seenTurn.current !== undefined;
@@ -396,12 +520,9 @@ function ContextBar({ threadId }: { threadId: string }) {
     const tipText = `${meta.detail ?? meta.label} · ${exactTokens.format(bucket.tokens)} tokens · ${formatPercent(bucket.percent)} of window`;
     return (
       <span key={bucket.name} className="inline-flex shrink-0 items-center gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring"
-        style={active ? {
-          backgroundColor: `color-mix(in srgb, ${meta.color} 25%, transparent)`,
-        } : undefined}
         {...(measure ? {} : tipProps(tipText, bucket.name))}>
         <ColorSquare color={meta.color} />
-        <span style={{ color: active ? `color-mix(in srgb, ${meta.color} 60%, var(--foreground))` : undefined }}>{label}</span>
+        <span style={{ color: active ? meta.color : undefined }}>{label}</span>
         <span className="tabular-nums text-muted-foreground">{formatCompact(bucket.tokens)}</span>
       </span>
     );
@@ -419,10 +540,14 @@ function ContextBar({ threadId }: { threadId: string }) {
         }
       }}
       title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}>
-      <style>{BAR_FONT_CSS}{changeStyles}</style>
+      <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}</style>
       <div className="flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring">
         <span className="flex items-baseline justify-between gap-3">
-          <span className="flex items-baseline gap-2">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
+            {showCompact && (
+              <CompactContext threadId={threadId} usedPercent={usedPercent}
+                blocked={compactBlocked || failed} onError={setCompactError} />
+            )}
             <span>Context</span>
             {hasUsage ? (
               <span className="tabular-nums" style={{ color: usedPercentColor }}>{formatCompactPercent(usedPercent)}</span>
@@ -443,10 +568,11 @@ function ContextBar({ threadId }: { threadId: string }) {
             <span className="tabular-nums text-muted-foreground" title={`${exactTokens.format(info.windowTokens)} tokens total capacity`}>{formatCompact(info.windowTokens)}</span>
           ) : null}
         </span>
+        {compactError && <span role="alert" className="text-muted-foreground">{compactError}</span>}
         <span className="relative block w-full" style={{ position: "relative", display: "block", paddingBlock: 1 }}>
           <span ref={trackRef} aria-hidden="true" className="relative flex w-full" data-track=""
             style={{ display: "flex", height: 12, width: "100%", position: "relative",
-              maskImage: stripeMask(cells), maskRepeat: "no-repeat" }}>
+              maskImage: stripeMask(cells, markerLabel !== null), maskComposite: "intersect", maskRepeat: "no-repeat" }}>
             <span style={{ position: "absolute", inset: 0, background: "var(--muted-foreground)", opacity: .35 }} />
             <span key={hasUsage ? "used" : "empty"}
               className="relative flex shrink-0"
@@ -585,9 +711,10 @@ function ContextBar({ threadId }: { threadId: string }) {
 }
 
 function ContextBanner() {
-  const { scope } = useComposer();
+  const { scope, isRunning, isSubmitting } = useComposer();
   if (scope.kind !== "thread" && scope.kind !== "queued-message") return null;
-  return <ContextBar key={scope.threadId} threadId={scope.threadId} />;
+  return <ContextBar key={scope.threadId} threadId={scope.threadId}
+    showCompact={scope.kind === "thread"} compactBlocked={isRunning || isSubmitting} />;
 }
 
 export default definePluginApp((app) => {

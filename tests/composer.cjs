@@ -46,23 +46,25 @@ const tick = nodes => nodes.find(node => node.props["aria-label"]?.startsWith("S
 const usage = render(base);
 const track = firstTrack(usage);
 assert.deepEqual(labels(track), ["Outputs", "MCP outputs", "Prompt"]);
-assert.equal(parseFloat(track.props.children[1].props.style.width), 19 / 62 * 100);
-assert.deepEqual(widths(track).map(width => Math.round(width * 19 / 100)), [10, 7, 2]);
+assert.equal(parseFloat(track.props.children[1].props.style.width), 18 / 61 * 100);
+assert.deepEqual(widths(track).map(width => Math.round(width * 18 / 100)), [10, 7, 1]);
 assert.equal(typeof segments(track)[0].props.onMouseEnter, "function");
 assert.ok(track.props.style.maskImage.startsWith("repeating-linear-gradient("));
+assert.ok(track.props.style.maskImage.includes("), linear-gradient("));
+assert.equal(track.props.style.maskComposite, "intersect");
 assert.ok(segments(track).every(segment => !segment.props.style.maskImage && !segment.props.style.minWidth));
 const tinyTrack = firstTrack(render({ ...base, buckets: [
   { name: "tool_results", tokens: 142490, percent: 29.998 },
   { name: "skills", tokens: 10, percent: 0.002 },
 ] }));
-assert.equal(parseFloat(tinyTrack.props.children[1].props.style.width), 19 / 62 * 100);
+assert.equal(parseFloat(tinyTrack.props.children[1].props.style.width), 18 / 61 * 100);
 assert.equal(segments(tinyTrack).length, 1);
 const smallTrack = firstTrack(render({ ...base, buckets: [
-  { name: "tool_results", tokens: 139650, percent: 29.4 },
-  { name: "skills", tokens: 2850, percent: 0.6 },
+  { name: "tool_results", tokens: 135850, percent: 28.6 },
+  { name: "skills", tokens: 6650, percent: 1.4 },
 ] }));
 assert.equal(segments(smallTrack).length, 1);
-assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 100 / 19) < 1e-8);
+assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 100 / 18) < 1e-8);
 const preview = render({ ...base, buckets: [], preview: true });
 assert.ok(preview.some(node => node.props.children === "30%"));
 assert.ok(!preview.some(node => node.props["aria-expanded"] != null));

@@ -917,21 +917,25 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
               <CompactContext threadId={threadId} usedPercent={usedPercent}
                 blocked={compactBlocked || failed} onError={setCompactError} />
             )}
-            <span>Context</span>
             {hasUsage ? (
               <span className="inline-flex items-baseline gap-1">
+                <span>Context</span>
                 <span className="tabular-nums text-muted-foreground">{formatCompact(info.usedTokens)}</span>
                 <span className="tabular-nums" style={{ color: usedPercentColor }}>{formatCompactPercent(usedPercent)}</span>
-                {cacheRate !== null ? (
-                  <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}
-                    title={`Cache hit rate ${formatPercent(cacheRate * 100)} of input tokens`}>
-                    {`cache ${formatPercent(cacheRate * 100)}`}
-                  </span>
-                ) : null}
               </span>
             ) : (
-              <span className="text-muted-foreground">{status}</span>
+              <>
+                <span>Context</span>
+                <span className="text-muted-foreground">{status}</span>
+              </>
             )}
+            {hasUsage && cacheRate !== null ? (
+              <span className="inline-flex items-baseline tabular-nums"
+                style={{ color: cacheColor(cacheRate), marginLeft: 4, gap: 2 }}
+                title={`Cache hit rate ${formatPercent(cacheRate * 100)} of input tokens`}>
+                <span>cache</span><span>{formatPercent(cacheRate * 100)}</span>
+              </span>
+            ) : null}
             {flash ? (
               <span key={flash.id} data-context-turn-change="" className="tabular-nums" style={{ color: flashColor }}
                 title={`${exactTokens.format(flash.after - flash.before)} tokens in the last completed turn`}>

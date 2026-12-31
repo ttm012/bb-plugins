@@ -1,10 +1,9 @@
 // BB context telemetry, augmented by matching local provider logs.
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync } from "node:fs";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { defineRpcContract, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
@@ -348,7 +347,7 @@ function toolDefinitionKey(tool: LogItem) {
   return `${String(tool.namespace ?? "")}/${String(tool.name ?? tool.type ?? "")}`;
 }
 
-async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInfo): Promise<{
+interface RolloutBreakdown {
   buckets: ContextBucket[];
   firstInput: ContextWindowInfo["firstInput"];
   lastTurnChange?: ContextWindowInfo["lastTurnChange"];
@@ -356,152 +355,208 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
   inputHistory?: ContextWindowInfo["inputHistory"];
   turnInputHistory?: ContextWindowInfo["turnInputHistory"];
   lastTurnUsage?: ContextWindowInfo["lastTurnUsage"];
-}> {
-  const items: Weights = new Map();
-  const defs = new Map<string, LogItem>();
-  const calls = new Map<string, ReturnType<typeof toolKind>>();
-  let baseInstructions = "";
-  let firstInput: ContextWindowInfo["firstInput"] = null;
-  let firstRequest: Weights | null = null;
-  let lastMeasured: Weights | null = null;
-  let requestWeights: Weights | null = null;
-  let beforeTurn: Weights | null = null;
-  let latestInput: ContextWindowInfo["latestInput"];
-  const inputHistory: NonNullable<ContextWindowInfo["inputHistory"]> = [];
-  const turnInputHistory: NonNullable<ContextWindowInfo["turnInputHistory"]> = [];
-  let lastTurnUsage: ContextWindowInfo["lastTurnUsage"];
-  let lastTurnModel: string | null = null;
-  let previousInputModel: string | null = null;
-  let previousTotal: number | null = null;
-  let afterCompaction = false;
-  type Sample = { tokens: number; window: number; model: string };
-  let model: string | null = null;
-  let sample: Sample | null = null;
-  let turn: {
-    id: string;
-    before: Sample | null;
-    measured: boolean;
-    usage: z.infer<typeof turnUsageSchema>;
-    missingInput: boolean;
-    lastInput?: z.infer<typeof inputPointSchema>;
-  } | null = null;
-  let completedChange: { change: NonNullable<ContextWindowInfo["lastTurnChange"]>; window: number; model: string } | null = null;
+}
 
+type RolloutSample = { tokens: number; window: number; model: string };
 
-  const withSetup = () => {
-    const weights = new Map(items);
-    addInstructions(weights, "system_or_base_instructions", baseInstructions);
-    for (const schema of defs.values()) {
+type RolloutTurn = {
+  id: string;
+  before: RolloutSample | null;
+  measured: boolean;
+  usage: z.infer<typeof turnUsageSchema>;
+  missingInput: boolean;
+  lastInput?: z.infer<typeof inputPointSchema>;
+};
+
+interface RolloutChange {
+  change: NonNullable<ContextWindowInfo["lastTurnChange"]>;
+  window: number;
+  model: string;
+}
+
+// Rollout logs only grow. Keep the parse state and read just the new bytes
+// on later polls instead of re-reading the transcript from the start.
+class RolloutReader {
+  private items: Weights = new Map();
+  private defs = new Map<string, LogItem>();
+  private calls = new Map<string, ReturnType<typeof toolKind>>();
+  private baseInstructions = "";
+  private firstInput: ContextWindowInfo["firstInput"] = null;
+  private firstRequest: Weights | null = null;
+  private lastMeasured: Weights | null = null;
+  private requestWeights: Weights | null = null;
+  private beforeTurn: Weights | null = null;
+  private latestInput: ContextWindowInfo["latestInput"];
+  private inputHistory: NonNullable<ContextWindowInfo["inputHistory"]> = [];
+  private turnInputHistory: NonNullable<ContextWindowInfo["turnInputHistory"]> = [];
+  private lastTurnUsage: ContextWindowInfo["lastTurnUsage"];
+  private lastTurnModel: string | null = null;
+  private previousInputModel: string | null = null;
+  private previousTotal: number | null = null;
+  private afterCompaction = false;
+  private model: string | null = null;
+  private sample: RolloutSample | null = null;
+  private turn: RolloutTurn | null = null;
+  private completedChange: RolloutChange | null = null;
+  private instructionWeights: Weights | null = null;
+  private instructionKey: string | null = null;
+  private offset = 0;
+  private carry = "";
+  private head = "";
+  private stamp = "";
+
+  private reset() {
+    this.items = new Map();
+    this.defs = new Map();
+    this.calls = new Map();
+    this.baseInstructions = "";
+    this.firstInput = null;
+    this.firstRequest = null;
+    this.lastMeasured = null;
+    this.requestWeights = null;
+    this.beforeTurn = null;
+    this.latestInput = undefined;
+    this.inputHistory = [];
+    this.turnInputHistory = [];
+    this.lastTurnUsage = undefined;
+    this.lastTurnModel = null;
+    this.previousInputModel = null;
+    this.previousTotal = null;
+    this.afterCompaction = false;
+    this.model = null;
+    this.sample = null;
+    this.turn = null;
+    this.completedChange = null;
+    this.instructionWeights = null;
+    this.instructionKey = null;
+    this.offset = 0;
+    this.carry = "";
+    this.head = "";
+    this.stamp = "";
+  }
+
+  private withSetup() {
+    const weights = new Map(this.items);
+    if (this.instructionWeights === null || this.instructionKey !== this.baseInstructions) {
+      const parsed: Weights = new Map();
+      addInstructions(parsed, "system_or_base_instructions", this.baseInstructions);
+      this.instructionWeights = parsed;
+      this.instructionKey = this.baseInstructions;
+    }
+    for (const [name, value] of this.instructionWeights) {
+      weights.set(name, (weights.get(name) ?? 0) + value);
+    }
+    for (const schema of this.defs.values()) {
       const kind = toolKind(schema.namespace, schema.name, schema.server);
       addWeight(weights, kind === "mcp" ? "mcp_tools" : "system_tools", schema);
     }
     return weights;
-  };
-  const saveDefinitions = (tools: unknown) => {
+  }
+
+  private saveDefinitions(tools: unknown) {
     if (!Array.isArray(tools)) return;
     for (const raw of tools) {
       const tool = asItem(raw);
-      if (tool) defs.set(toolDefinitionKey(tool), tool);
+      if (tool) this.defs.set(toolDefinitionKey(tool), tool);
     }
-  };
+  }
 
-  const reader = createInterface({ input: createReadStream(sessionPath, { encoding: "utf8" }), crlfDelay: Infinity });
-  for await (const line of reader) {
+  private consume(line: string) {
     let record: LogItem | undefined;
     try {
       record = asItem(JSON.parse(line));
     } catch {
-      continue;
+      return;
     }
     const payload = asItem(record?.payload);
-    if (!payload) continue;
+    if (!payload) return;
     if (record?.type === "session_meta") {
       const base = asItem(payload.base_instructions)?.text ?? payload.base_instructions;
-      baseInstructions = typeof base === "string" ? base.trim() : "";
-      saveDefinitions(payload.dynamic_tools);
+      this.baseInstructions = typeof base === "string" ? base.trim() : "";
+      this.saveDefinitions(payload.dynamic_tools);
     } else if (record?.type === "response_item") {
       if (payload.type === "additional_tools") {
-        saveDefinitions(payload.tools);
+        this.saveDefinitions(payload.tools);
       } else {
-        if (requestWeights === null && (
+        if (this.requestWeights === null && (
           payload.role === "assistant" || payload.type === "reasoning" ||
           payload.type === "function_call" || payload.type === "custom_tool_call"
         )) {
           // A usage event can arrive after response items and tool results.
-          requestWeights = withSetup();
-          if (firstInput === null && firstRequest === null) firstRequest = requestWeights;
+          this.requestWeights = this.withSetup();
+          if (this.firstInput === null && this.firstRequest === null) this.firstRequest = this.requestWeights;
         }
-        addLogItem(items, calls, payload, baseInstructions);
+        addLogItem(this.items, this.calls, payload, this.baseInstructions);
       }
     } else if (record?.type === "compacted") {
-      items.clear();
-      calls.clear();
+      this.items.clear();
+      this.calls.clear();
       if (Array.isArray(payload.replacement_history)) {
         for (const raw of payload.replacement_history) {
           const item = asItem(raw);
-          if (item) addLogItem(items, calls, item, baseInstructions);
+          if (item) addLogItem(this.items, this.calls, item, this.baseInstructions);
         }
       } else {
-        addWeight(items, "summaries", payload.message);
+        addWeight(this.items, "summaries", payload.message);
       }
-      lastMeasured = null;
-      requestWeights = null;
-      beforeTurn = withSetup();
-      afterCompaction = true;
+      this.lastMeasured = null;
+      this.requestWeights = null;
+      this.beforeTurn = this.withSetup();
+      this.afterCompaction = true;
     } else if (record?.type === "turn_context") {
-      model = typeof payload.model === "string" ? payload.model : null;
+      this.model = typeof payload.model === "string" ? payload.model : null;
     } else if (record?.type === "event_msg" && payload.type === "task_started") {
-      requestWeights = null;
-      beforeTurn = withSetup();
-      turn = typeof payload.turn_id === "string" ? {
-        id: payload.turn_id, before: sample, measured: false, missingInput: false,
+      this.requestWeights = null;
+      this.beforeTurn = this.withSetup();
+      this.turn = typeof payload.turn_id === "string" ? {
+        id: payload.turn_id, before: this.sample, measured: false, missingInput: false,
         usage: { calls: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0 },
       } : null;
     } else if (record?.type === "event_msg" && payload.type === "turn_aborted") {
-      requestWeights = null;
-      turn = null;
-      completedChange = null;
+      this.requestWeights = null;
+      this.turn = null;
+      this.completedChange = null;
     } else if (record?.type === "event_msg" && payload.type === "task_complete") {
-      const before = turn?.before;
-      if (turn && payload.turn_id === turn.id) {
-        lastTurnUsage = turn.usage.calls > 0 && !turn.missingInput ? turn.usage : undefined;
-        if (turn.lastInput) {
-          if (lastTurnModel !== model || turnInputHistory.at(-1)?.window !== turn.lastInput.window) {
-            turnInputHistory.length = 0;
+      const before = this.turn?.before;
+      if (this.turn && payload.turn_id === this.turn.id) {
+        this.lastTurnUsage = this.turn.usage.calls > 0 && !this.turn.missingInput ? this.turn.usage : undefined;
+        if (this.turn.lastInput) {
+          if (this.lastTurnModel !== this.model || this.turnInputHistory.at(-1)?.window !== this.turn.lastInput.window) {
+            this.turnInputHistory.length = 0;
           }
-          turnInputHistory.push(turn.lastInput);
-          if (turnInputHistory.length > 24) turnInputHistory.shift();
-          lastTurnModel = model;
+          this.turnInputHistory.push(this.turn.lastInput);
+          if (this.turnInputHistory.length > 24) this.turnInputHistory.shift();
+          this.lastTurnModel = this.model;
         }
-        completedChange = before && sample && turn.measured && before.model === sample.model && before.window === sample.window
-          ? { change: { id: turn.id, before: before.tokens, after: sample.tokens }, window: sample.window, model: sample.model }
+        this.completedChange = before && this.sample && this.turn.measured && before.model === this.sample.model && before.window === this.sample.window
+          ? { change: { id: this.turn.id, before: before.tokens, after: this.sample.tokens }, window: this.sample.window, model: this.sample.model }
           : null;
-        turn = null;
+        this.turn = null;
       }
     } else if (record?.type === "event_msg" && payload.type === "token_count") {
       const usageInfo = asItem(payload.info);
       const lastUsage = asItem(usageInfo?.last_token_usage);
       const cumulative = positiveTokens(asItem(usageInfo?.total_token_usage)?.total_tokens);
-      if (cumulative !== null && cumulative === previousTotal) continue;
-      if (cumulative !== null) previousTotal = cumulative;
+      if (cumulative !== null && cumulative === this.previousTotal) return;
+      if (cumulative !== null) this.previousTotal = cumulative;
       const total = positiveTokens(lastUsage?.total_tokens);
       const window = positiveTokens(usageInfo?.model_context_window);
-      if (total !== null && window !== null && model) {
-        sample = { tokens: total, window, model };
-        if (turn) turn.measured = true;
+      if (total !== null && window !== null && this.model) {
+        this.sample = { tokens: total, window, model: this.model };
+        if (this.turn) this.turn.measured = true;
       }
       const inputTokens = positiveTokens(lastUsage?.input_tokens);
-      if (turn && lastUsage && inputTokens === null) turn.missingInput = true;
+      if (this.turn && lastUsage && inputTokens === null) this.turn.missingInput = true;
       if (inputTokens !== null) {
-        lastMeasured = withSetup();
-        if (firstInput === null) {
-          firstInput = { tokens: inputTokens, buckets: sumWeights(firstRequest ?? new Map(), inputTokens, inputTokens) };
+        this.lastMeasured = this.withSetup();
+        if (this.firstInput === null) {
+          this.firstInput = { tokens: inputTokens, buckets: sumWeights(this.firstRequest ?? new Map(), inputTokens, inputTokens) };
         }
-        const weights = new Map(requestWeights ?? []);
-        if (beforeTurn && requestWeights) {
+        const weights = new Map(this.requestWeights ?? []);
+        if (this.beforeTurn && this.requestWeights) {
           for (const name of ["tool_results", "mcp_outputs"]) {
             const measured = weights.get(name) ?? 0;
-            const older = Math.min(measured, beforeTurn.get(name) ?? 0);
+            const older = Math.min(measured, this.beforeTurn.get(name) ?? 0);
             if (measured > older) {
               weights.set(name, older);
               weights.set("current_tool_results", (weights.get("current_tool_results") ?? 0) + measured - older);
@@ -510,48 +565,116 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
         }
         const cached = lastUsage?.cached_input_tokens;
         const output = lastUsage?.output_tokens;
-        latestInput = {
+        this.latestInput = {
           tokens: inputTokens,
           buckets: sumWeights(weights, inputTokens, inputTokens),
           ...(typeof cached === "number" && Number.isFinite(cached) && cached >= 0 && cached <= inputTokens
             ? { cachedTokens: cached } : {}),
           ...(typeof output === "number" && Number.isFinite(output) && output >= 0 ? { outputTokens: output } : {}),
         };
-        if (turn) {
-          turn.usage.calls++;
-          turn.usage.inputTokens += inputTokens;
-          turn.usage.cachedTokens = turn.usage.cachedTokens === null || latestInput.cachedTokens === undefined
-            ? null : turn.usage.cachedTokens + latestInput.cachedTokens;
-          turn.usage.outputTokens = turn.usage.outputTokens === null || latestInput.outputTokens === undefined
-            ? null : turn.usage.outputTokens + latestInput.outputTokens;
+        if (this.turn) {
+          this.turn.usage.calls++;
+          this.turn.usage.inputTokens += inputTokens;
+          this.turn.usage.cachedTokens = this.turn.usage.cachedTokens === null || this.latestInput.cachedTokens === undefined
+            ? null : this.turn.usage.cachedTokens + this.latestInput.cachedTokens;
+          this.turn.usage.outputTokens = this.turn.usage.outputTokens === null || this.latestInput.outputTokens === undefined
+            ? null : this.turn.usage.outputTokens + this.latestInput.outputTokens;
         }
-        if (window !== null && model) {
-          if (previousInputModel !== model || inputHistory.at(-1)?.window !== window) inputHistory.length = 0;
-          inputHistory.push({ tokens: inputTokens, window, afterCompaction });
-          if (turn) {
-            turn.lastInput = { tokens: inputTokens, window,
-              afterCompaction: afterCompaction || turn.lastInput?.afterCompaction === true };
+        if (window !== null && this.model) {
+          if (this.previousInputModel !== this.model || this.inputHistory.at(-1)?.window !== window) this.inputHistory.length = 0;
+          this.inputHistory.push({ tokens: inputTokens, window, afterCompaction: this.afterCompaction });
+          if (this.turn) {
+            this.turn.lastInput = { tokens: inputTokens, window,
+              afterCompaction: this.afterCompaction || this.turn.lastInput?.afterCompaction === true };
           }
-          if (inputHistory.length > 24) inputHistory.shift();
-          previousInputModel = model;
-          afterCompaction = false;
+          if (this.inputHistory.length > 24) this.inputHistory.shift();
+          this.previousInputModel = this.model;
+          this.afterCompaction = false;
         }
-        requestWeights = null;
+        this.requestWeights = null;
       }
     }
   }
-  const lastTurnChange = completedChange?.model === model && completedChange.window === usage.windowTokens
-    ? completedChange.change
-    : undefined;
-  return {
-    buckets: sumWeights(lastMeasured ?? withSetup(), usage.usedTokens, usage.windowTokens),
-    firstInput,
-    ...(latestInput === undefined ? {} : { latestInput }),
-    ...(inputHistory.length === 0 ? {} : { inputHistory }),
-    ...(turnInputHistory.length === 0 ? {} : { turnInputHistory }),
-    ...(lastTurnUsage === undefined ? {} : { lastTurnUsage }),
-    ...(lastTurnChange === undefined ? {} : { lastTurnChange }),
-  };
+
+  private async headMatches(sessionPath: string): Promise<boolean> {
+    if (this.head === "") return true;
+    const length = Buffer.byteLength(this.head);
+    const handle = await open(sessionPath, "r");
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      return bytesRead === length && buffer.toString("utf8") === this.head;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async readHead(sessionPath: string): Promise<string> {
+    const length = Math.min(256, this.offset);
+    if (length === 0) return "";
+    const handle = await open(sessionPath, "r");
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async sync(sessionPath: string): Promise<void> {
+    const info = await stat(sessionPath);
+    const stamp = `${info.mtimeMs}:${info.size}`;
+    if (stamp === this.stamp) return;
+    if (info.size < this.offset || (this.offset > 0 && !(await this.headMatches(sessionPath)))) this.reset();
+    const stream = createReadStream(sessionPath, { start: this.offset, encoding: "utf8" });
+    let consumed = 0;
+    let carry = this.carry;
+    for await (const chunk of stream) {
+      consumed += Buffer.byteLength(chunk);
+      const text = carry + chunk;
+      const last = text.lastIndexOf("\n");
+      if (last === -1) {
+        carry = text;
+        continue;
+      }
+      const body = text.slice(0, last);
+      carry = text.slice(last + 1);
+      for (const line of body.split("\n")) this.consume(line);
+    }
+    this.offset += consumed - Buffer.byteLength(carry);
+    // A finished file may end without a newline. Consume its last line when it
+    // already parses; otherwise keep the fragment until the rest arrives.
+    if (carry !== "") {
+      let complete = true;
+      try { JSON.parse(carry); } catch { complete = false; }
+      if (complete) {
+        this.consume(carry);
+        this.offset += Buffer.byteLength(carry);
+        carry = "";
+      }
+    }
+    this.carry = carry;
+    if (this.head === "") this.head = await this.readHead(sessionPath);
+    const after = await stat(sessionPath).catch(() => null);
+    this.stamp = after === null ? stamp : `${after.mtimeMs}:${after.size}`;
+  }
+
+  snapshot(usage: ContextWindowInfo): RolloutBreakdown {
+    const lastTurnChange = this.completedChange?.model === this.model &&
+      this.completedChange.window === usage.windowTokens
+      ? this.completedChange.change
+      : undefined;
+    return {
+      buckets: sumWeights(this.lastMeasured ?? this.withSetup(), usage.usedTokens, usage.windowTokens),
+      firstInput: this.firstInput,
+      ...(this.latestInput === undefined ? {} : { latestInput: this.latestInput }),
+      ...(this.inputHistory.length === 0 ? {} : { inputHistory: [...this.inputHistory] }),
+      ...(this.turnInputHistory.length === 0 ? {} : { turnInputHistory: [...this.turnInputHistory] }),
+      ...(this.lastTurnUsage === undefined ? {} : { lastTurnUsage: { ...this.lastTurnUsage } }),
+      ...(lastTurnChange === undefined ? {} : { lastTurnChange }),
+    };
+  }
 }
 
 const DEVIN_DB = process.env.CONTEXT_BAR_DEVIN_DB ??
@@ -786,12 +909,7 @@ export default async function plugin(bb: BbPluginApi) {
   const usageInFlight = new Map<string, Promise<NonNullable<NativeUsage> | null>>();
 
   const inspectorCache = new Map<string, { stamp: string; report: RawInspectorReport | null }>();
-  const rolloutCache = new Map<string, {
-    stamp: string;
-    usedTokens: number;
-    windowTokens: number;
-    result: Awaited<ReturnType<typeof readRolloutBreakdown>>;
-  }>();
+  const rolloutCache = new Map<string, RolloutReader>();
 
   const vibeCache = new Map<string, { stamp: string; split: { tool: number; messages: number } | null }>();
   const historyCache = new Map<string, { seq: number | string; history: ContextWindowInfo["history"] }>();
@@ -1122,21 +1240,14 @@ export default async function plugin(bb: BbPluginApi) {
               if (local.found) info = native === null ? local : withBbUsage(local, native);
             }
             if (path !== null && info.found) {
-              const stamp = await stampOf(path);
-              const cached = rolloutCache.get(path);
-              let breakdown: Awaited<ReturnType<typeof readRolloutBreakdown>>;
-              if (stamp !== null && cached !== undefined && cached.stamp === stamp &&
-                  cached.usedTokens === info.usedTokens && cached.windowTokens === info.windowTokens) {
-                breakdown = cached.result;
-              } else {
-                breakdown = await readRolloutBreakdown(path, info);
-                if (stamp !== null) {
-                  trimCache(rolloutCache);
-                  rolloutCache.set(path, {
-                    stamp, usedTokens: info.usedTokens, windowTokens: info.windowTokens, result: breakdown,
-                  });
-                }
+              let reader = rolloutCache.get(path);
+              if (reader === undefined) {
+                reader = new RolloutReader();
+                trimCache(rolloutCache);
+                rolloutCache.set(path, reader);
               }
+              await reader.sync(path);
+              const breakdown = reader.snapshot(info);
               info = { ...info, firstInput: breakdown.firstInput,
                 ...(breakdown.latestInput === undefined ? {} : { latestInput: breakdown.latestInput }),
                 ...(breakdown.inputHistory === undefined ? {} : { inputHistory: breakdown.inputHistory }),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, appendFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 const fixture = await mkdtemp(join(tmpdir(), "cwi-startup-"));
@@ -251,6 +251,21 @@ events = async () => [{ data: { providerThreadId: "turn-sums" } }];
 const turnSums = await handler({ threadId: "turn-sums" });
 assert.deepEqual(turnSums.lastTurnUsage, { calls: 2, inputTokens: 10600, outputTokens: 20, cachedTokens: 200 });
 assert.ok(turnSums.latestInput.buckets.some(({ name }) => name === "mcp_outputs"));
+
+const appendPath = join(fixture, "sessions", "rollout-append.jsonl");
+await writeFile(appendPath, [...startTurn("append", "test"), ...fixtureRecords.slice(0, -1),
+  callUsage(5000, 5010), endTurn("append")].map(JSON.stringify).join("\n"));
+events = async () => [{ data: { providerThreadId: "append" } }];
+context = async () => ({ usage: { ...baseUsage, usedTokens: 5000 } });
+const beforeAppend = await handler({ threadId: "append" });
+assert.equal(beforeAppend.firstInput.tokens, 5000);
+await appendFile(appendPath, "\n" + [...startTurn("append-next", "test"), reply, callUsage(5600, 10620),
+  endTurn("append-next")].map(JSON.stringify).join("\n"));
+context = async () => ({ usage: { ...baseUsage, usedTokens: 5600 } });
+const afterAppend = await handler({ threadId: "append" });
+assert.equal(afterAppend.latestInput.tokens, 5600);
+assert.equal(afterAppend.latestInput.buckets.reduce((sum, bucket) => sum + bucket.tokens, 0), 5600);
+assert.deepEqual(afterAppend.inputHistory.map(({ tokens }) => tokens), [5000, 5600]);
 
 console.log("Passed: first-request input, tool schemas, prompt deduplication, and output exclusion");
 console.log("Passed: native snapshot, provider-independent fallback, missing usage, oversized categories, optional source failure");

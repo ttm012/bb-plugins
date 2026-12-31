@@ -208,6 +208,50 @@ for (const [id, extra, usedTokens, expected] of [
 }
 console.log("Passed: completed-turn context changes, active turn, and model change");
 
+const callUsage = (input, cumulative) => ({
+  type: "event_msg", payload: { type: "token_count", info: {
+    model_context_window: 8000,
+    total_token_usage: { total_tokens: cumulative },
+    last_token_usage: { input_tokens: input, output_tokens: 10, cached_input_tokens: 100, total_tokens: input + 10 },
+  } },
+});
+const reply = { type: "response_item", payload: { type: "message", role: "assistant", content: [{ text: "reply" }] } };
+await writeFile(join(fixture, "sessions", "rollout-input-history.jsonl"), [
+  ...startTurn("detail", "test"), ...fixtureRecords.slice(0, -1),
+  callUsage(5000, 5010), callUsage(5000, 5010), reply, callUsage(5600, 10620),
+  endTurn("detail"), ...startTurn("compressed", "test"),
+  { type: "compacted", payload: { message: "compressed" } }, reply, callUsage(1300, 11930),
+  endTurn("compressed"),
+].map(JSON.stringify).join("\n"));
+events = async () => [{ data: { providerThreadId: "input-history" } }];
+context = async () => ({ usage: { ...baseUsage, usedTokens: 1310 } });
+const inputDetails = await handler({ threadId: "input-history" });
+assert.equal(inputDetails.firstInput.tokens, 5000);
+assert.ok(!inputDetails.firstInput.buckets.some(({ name }) => name.includes("output") || name === "tool_results"));
+assert.equal(inputDetails.latestInput.tokens, 1300);
+assert.equal(inputDetails.latestInput.buckets.reduce((total, bucket) => total + bucket.tokens, 0), 1300);
+assert.equal(inputDetails.latestInput.cachedTokens, 100);
+assert.equal(inputDetails.latestInput.outputTokens, 10);
+assert.deepEqual(inputDetails.inputHistory, [
+  { tokens: 5000, window: 8000, afterCompaction: false },
+  { tokens: 5600, window: 8000, afterCompaction: false },
+  { tokens: 1300, window: 8000, afterCompaction: true },
+]);
+assert.deepEqual(inputDetails.turnInputHistory, [
+  { tokens: 5600, window: 8000, afterCompaction: false },
+  { tokens: 1300, window: 8000, afterCompaction: true },
+]);
+assert.deepEqual(inputDetails.lastTurnUsage, { calls: 1, inputTokens: 1300, outputTokens: 10, cachedTokens: 100 });
+await writeFile(join(fixture, "sessions", "rollout-turn-sums.jsonl"), [
+  ...startTurn("sum", "test"), ...fixtureRecords.slice(0, -1),
+  callUsage(5000, 5010), callUsage(5000, 5010), reply, callUsage(5600, 10620),
+  endTurn("sum"), ...startTurn("active", "test"), reply, callUsage(5700, 16330),
+].map(JSON.stringify).join("\n"));
+events = async () => [{ data: { providerThreadId: "turn-sums" } }];
+const turnSums = await handler({ threadId: "turn-sums" });
+assert.deepEqual(turnSums.lastTurnUsage, { calls: 2, inputTokens: 10600, outputTokens: 20, cachedTokens: 200 });
+assert.ok(turnSums.latestInput.buckets.some(({ name }) => name === "mcp_outputs"));
+
 console.log("Passed: first-request input, tool schemas, prompt deduplication, and output exclusion");
 console.log("Passed: native snapshot, provider-independent fallback, missing usage, oversized categories, optional source failure");
 

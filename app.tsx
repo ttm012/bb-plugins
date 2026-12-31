@@ -94,8 +94,8 @@ const SMART_ZONE_PERCENT = 50;
 const SMART_ZONE_WARNING_PERCENT = SMART_ZONE_PERCENT - 5;
 const MARKER_WIDTH_PX = 1.5;
 const REMAINDER_COLOR = "var(--cb-8e9fb8, light-dark(#7b8fac, #8e9fb8))";
-const STRIPE_PITCH_PX = 3;
-const STRIPE_WIDTH_PX = 2;
+const STRIPE_PITCH_PX = 4;
+const STRIPE_WIDTH_PX = 2.2;
 // Each cell reserves half a gap on either side, including at the track edges.
 function stripeMask(cells: number, showMarker: boolean) {
   const step = 100 / cells;
@@ -251,6 +251,257 @@ function ColorSquare({ color }: { color: string }) {
   return (
     <span aria-hidden="true" style={{ display: "inline-block", width: 6, height: 6,
       borderRadius: 1, backgroundColor: color, flexShrink: 0 }} />
+  );
+}
+
+const SETUP_BUCKETS = new Set([
+  "system_or_base_instructions", "developer_or_mode_instructions", "system_tools", "mcp_tools",
+  "memory_files", "skills", "plugins", "hooks", "custom_agents", "mcp_server_instructions",
+]);
+
+const inputPanelStyles = `
+.context-bar-shell[data-open="true"] {
+  background: var(--popover);
+  border-radius: 0 0 6px 6px;
+  padding-block: 4px 7px;
+}
+.context-bar-shell[data-open="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.context-bar-shell[data-open="true"] .context-bar-heading,
+.context-bar-shell[data-open="true"] .context-bar-legend {
+  margin-inline: 8px;
+}
+.context-bar-panel {
+  border-bottom-width: 0;
+}
+.context-input-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .8fr);
+  gap: 20px;
+}
+.context-turn-usage { border-left: 1px solid var(--border); padding-left: 16px }
+.context-input-chart { min-width: 0; height: 92px }
+@container (max-width: 500px) {
+  .context-input-layout { grid-template-columns: minmax(0, 1fr); gap: 12px }
+  .context-turn-usage { border-left: 0; padding-left: 0; border-top: 1px solid var(--border); padding-top: 10px }
+  .context-input-chart { height: 76px }
+}
+`;
+
+function InputRows({ buckets }: { buckets: ContextBucket[] }) {
+  if (buckets.length === 0) return <p className="m-0 text-muted-foreground">Breakdown unavailable</p>;
+  return (
+    <dl className="m-0 space-y-1">
+      {buckets.map((bucket) => {
+        const meta = metaFor(bucket.name, bucket.label);
+        const label = {
+          messages: "Messages",
+          system_tools: "Tool schemas",
+          tool_results: "Tool results",
+          mcp_outputs: "MCP results",
+          current_tool_results: "Tool results this turn",
+        }[bucket.name] ?? meta.label;
+        return (
+          <div key={bucket.name} className="flex justify-between gap-2">
+            <dt className="inline-flex min-w-0 items-baseline gap-1">
+              <span className="inline-flex self-center"><ColorSquare color={meta.color} /></span>{label}
+            </dt>
+            <dd className="m-0 shrink-0 tabular-nums">{exactTokens.format(bucket.tokens)}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+function InputHistoryChart({ samples }: { samples: NonNullable<ContextWindowInfo["turnInputHistory"]> }) {
+  const gradientId = useId();
+  const [selection, setSelection] = useState<number | null>(null);
+  const latest = samples.length - 1;
+  const active = Math.max(0, Math.min(selection ?? latest, latest));
+  const y = (percent: number) => 100 - Math.min(percent, 100);
+  const points = samples.map((sample, index) => ({
+    ...sample,
+    percent: sample.tokens / sample.window * 100,
+    x: index * 100 / latest,
+  }));
+  const selected = points[active];
+  const path = points.map((point) => `${point.x},${y(point.percent)}`).join(" ");
+  const stops = [
+    [0, "var(--diff-added, #79b887)", .02],
+    [SMART_ZONE_WARNING_PERCENT - 4, "var(--diff-added, #79b887)", .21],
+    [SMART_ZONE_WARNING_PERCENT, "#d5a34d", .24],
+    [SMART_ZONE_PERCENT + 5, "var(--diff-removed, #df6973)", .29],
+    [100, "var(--diff-removed, #df6973)", .3],
+  ] as const;
+  const lastCompaction = points.map((point) => point.afterCompaction).lastIndexOf(true);
+  const beforeCompaction = points[lastCompaction - 1];
+  const afterCompaction = points[lastCompaction];
+
+  return (
+    <figure className="m-0 mt-3 min-w-0 border-t border-border pt-3">
+      <figcaption className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-medium">Context across turns</span>
+        <span className="text-muted-foreground tabular-nums">
+          {`${exactTokens.format(selected.tokens)} tokens · ${formatPercent(selected.percent)}`}
+        </span>
+      </figcaption>
+      <p className="m-0 mb-2 text-muted-foreground">Last call per completed turn</p>
+      <div className="grid gap-2" style={{ gridTemplateColumns: "4ch minmax(0, 1fr)" }}>
+        <div aria-hidden="true" className="flex flex-col justify-between text-left text-muted-foreground tabular-nums"
+          style={{ fontSize: 10, lineHeight: 1 }}>
+          <span>100%</span><span>50%</span><span>0%</span>
+        </div>
+        <div className="context-input-chart relative rounded-sm focus-visible:outline focus-visible:outline-ring"
+          tabIndex={0}
+          aria-label={`Last call input as a share of the model window over ${samples.length} turns. Use the arrow keys to inspect the chart.`}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const next = active + (event.key === "ArrowLeft" ? -1 : 1);
+            setSelection(Math.max(0, Math.min(latest, next)));
+          }}
+          onPointerMove={(event) => {
+            const frame = event.currentTarget.getBoundingClientRect();
+            if (frame.width > 0) setSelection(Math.round((event.clientX - frame.left) / frame.width * latest));
+          }}
+          onPointerLeave={() => setSelection(null)}>
+          <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"
+            className="block h-full w-full overflow-visible">
+            <defs>
+              {["line", "area"].map((kind) => (
+                <linearGradient key={kind} id={`${gradientId}-${kind}`} x1="0" y1="100" x2="0" y2="0" gradientUnits="userSpaceOnUse">
+                  {stops.map(([offset, color, opacity]) => (
+                    <stop key={offset} offset={`${offset}%`} stopColor={color} stopOpacity={kind === "area" ? opacity : 1} />
+                  ))}
+                </linearGradient>
+              ))}
+            </defs>
+            <line x1="0" x2="100" y1="100" y2="100" stroke="currentColor"
+              vectorEffect="non-scaling-stroke" opacity=".12" />
+            <line x1="0" x2="100" y1={y(SMART_ZONE_PERCENT)} y2={y(SMART_ZONE_PERCENT)}
+              stroke="var(--diff-removed, #df6973)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" opacity=".7" />
+            <polygon points={`${path} 100,100 0,100`} fill={`url(#${gradientId}-area)`} />
+            <polyline points={path} fill="none" stroke={`url(#${gradientId}-line)`} strokeWidth="1.6"
+              strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+            {selection !== null && (
+              <line x1={selected.x} x2={selected.x} y1="0" y2="100" stroke="currentColor"
+                vectorEffect="non-scaling-stroke" opacity=".28" />
+            )}
+          </svg>
+          {points.map((point, index) => (
+            <span key={index} aria-hidden="true" className="pointer-events-none absolute rounded-full"
+              style={{
+                left: `${point.x}%`, top: `${y(point.percent)}%`, transform: "translate(-50%, -50%)",
+                width: index === active ? 7 : point.afterCompaction ? 5 : 3,
+                height: index === active ? 7 : point.afterCompaction ? 5 : 3,
+                backgroundColor: point.afterCompaction ? "var(--diff-added, #79b887)" :
+                  point.percent >= SMART_ZONE_PERCENT ? "var(--diff-removed, #df6973)" :
+                    point.percent >= SMART_ZONE_WARNING_PERCENT ? "#d5a34d" : "var(--diff-added, #79b887)",
+              }} />
+          ))}
+        </div>
+      </div>
+      <div role="status" className="mt-1 flex justify-between gap-2 text-muted-foreground" style={{ fontSize: 10 }}>
+        <span>{selection === null ? `Last ${samples.length} turns` : `Sample ${active + 1} of ${samples.length}`}</span>
+        {afterCompaction && (
+          <span>{beforeCompaction
+            ? `Across compaction · ${formatCompact(beforeCompaction.tokens)} → ${formatCompact(afterCompaction.tokens)}`
+            : "After compaction"}</span>
+        )}
+      </div>
+    </figure>
+  );
+}
+
+function ModelInput({ info }: { info: ContextWindowInfo }) {
+  const { firstInput, latestInput, lastTurnUsage } = info;
+  if (!firstInput && !latestInput) return null;
+  const setup = firstInput?.buckets.reduce((total, bucket) =>
+    total + (SETUP_BUCKETS.has(bucket.name) ? bucket.tokens : 0), 0) ?? 0;
+  const buckets = latestInput?.buckets ?? [];
+  const mainSources = buckets.slice(0, 3);
+  const otherSources = buckets.slice(3);
+  const otherTokens = otherSources.reduce((total, bucket) => total + bucket.tokens, 0);
+  const turnInputHistory = info.turnInputHistory ?? [];
+  return (
+    <section aria-label="Model input" className="mb-3">
+      <div className="context-input-layout">
+        <div className="min-w-0">
+          {latestInput && (
+            <section aria-label="Latest call">
+              <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
+                <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput.tokens)} input tokens</span>
+              </p>
+              {mainSources.length > 0 && (
+                <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
+              )}
+              <InputRows buckets={mainSources} />
+              {otherSources.length > 0 && (
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
+                      <span>Other sources</span><span className="tabular-nums">{exactTokens.format(otherTokens)}</span>
+                    </span>
+                  </summary>
+                  <InputRows buckets={otherSources} />
+                </details>
+              )}
+            </section>
+          )}
+          {firstInput && (
+            <div className="mt-2 border-t border-border pt-2">
+              <details>
+                <summary className="cursor-pointer font-medium">
+                  <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
+                    <span>First call</span><span className="tabular-nums">{exactTokens.format(firstInput.tokens)} input tokens</span>
+                  </span>
+                </summary>
+                <InputRows buckets={firstInput.buckets} />
+              </details>
+              {setup > 0 && (
+                <p className="m-0 mt-1 flex justify-between gap-2 pl-3 text-muted-foreground">
+                  <span>Automatic context</span><span className="tabular-nums">≈{exactTokens.format(setup)}</span>
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {lastTurnUsage && (
+          <section aria-label="Last turn usage" className="context-turn-usage min-w-0">
+            <p className="m-0 flex flex-wrap justify-between gap-x-2 font-medium">
+              <span>Last turn usage</span><span className="text-muted-foreground">{lastTurnUsage.calls} {lastTurnUsage.calls === 1 ? "call" : "calls"}</span>
+            </p>
+            <dl className="m-0 mt-2 flex flex-wrap items-start gap-x-5 gap-y-2">
+              <div>
+                <dt className="text-muted-foreground">Input</dt>
+                <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.inputTokens)}</dd>
+                {lastTurnUsage.cachedTokens !== null && (
+                  <dd className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                    {exactTokens.format(lastTurnUsage.cachedTokens)} cached · {formatPercent(lastTurnUsage.cachedTokens / lastTurnUsage.inputTokens * 100)}
+                    <br />{exactTokens.format(lastTurnUsage.inputTokens - lastTurnUsage.cachedTokens)} uncached
+                  </dd>
+                )}
+              </div>
+              {lastTurnUsage.outputTokens !== null && (
+                <div>
+                  <dt className="text-muted-foreground">Output</dt>
+                  <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens)}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+      </div>
+      {turnInputHistory.length > 1 && <InputHistoryChart samples={turnInputHistory} />}
+    </section>
   );
 }
 
@@ -501,7 +752,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
   if (hasUsage && !info.preview && remainder > 0) {
     detailBuckets.push({ name: "unattributed", tokens: remainder, percent: remainder / info.windowTokens * 100 });
   }
-  const hasDetails = detailBuckets.length > 0 || history.length > 0;
+  const hasDetails = detailBuckets.length > 0 || history.length > 0 || Boolean(info?.firstInput || info?.latestInput);
   const caption = buckets.length === 0 && history.length > 0 ? "Activity" : "Details";
   const source = info?.breakdownSource && BREAKDOWN_SOURCES[info.breakdownSource];
   const smartLimit = hasUsage ? Math.floor(info.windowTokens * SMART_ZONE_PERCENT / 100) : null;
@@ -546,6 +797,32 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
   const showDetails = hasDetails && detailsOpen;
 
   useDetailsDismiss(showDetails, detailsRef, moreRef, setDetailsOpen);
+  useLayoutEffect(() => {
+    const panel = detailsRef.current;
+    const shell = panel?.parentElement;
+    if (!showDetails || !panel || !shell) return;
+    const pane = shell.closest("[data-split-pane-id]");
+    const header = pane?.querySelector(":scope > header");
+    const setHeight = () => {
+      const top = Math.max(window.visualViewport?.offsetTop ?? 0,
+        pane?.getBoundingClientRect().top ?? 0, header?.getBoundingClientRect().bottom ?? 0) + 8;
+      const available = Math.max(0, shell.getBoundingClientRect().top - top);
+      panel.style.setProperty("--context-panel-room", `${available}px`);
+    };
+    setHeight();
+    const observer = new ResizeObserver(setHeight);
+    observer.observe(shell);
+    if (header) observer.observe(header);
+    window.addEventListener("resize", setHeight);
+    window.addEventListener("scroll", setHeight, true);
+    window.visualViewport?.addEventListener("resize", setHeight);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", setHeight);
+      window.removeEventListener("scroll", setHeight, true);
+      window.visualViewport?.removeEventListener("resize", setHeight);
+    };
+  }, [showDetails]);
 
   const [tip, setTip] = useState<Tip | null>(null);
   const clearTrackTip = ({ currentTarget }: { currentTarget: HTMLElement }) => {
@@ -618,9 +895,9 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         }
       }}
       title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}>
-      <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}{bucketContrastStyles}</style>
-      <div className="flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring">
-        <span className="flex items-baseline justify-between gap-3">
+      <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}{bucketContrastStyles}{inputPanelStyles}</style>
+      <div className="context-bar-shell relative flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring" data-open={showDetails}>
+        <span className="context-bar-heading flex items-baseline justify-between gap-3">
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
             {showCompact && (
               <CompactContext threadId={threadId} usedPercent={usedPercent}
@@ -647,7 +924,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
           ) : null}
         </span>
         {compactError && <span role="alert" className="text-muted-foreground">{compactError}</span>}
-        <span className="relative block w-full" style={{ position: "relative", display: "block", paddingBlock: 1 }}>
+        <div className="relative block w-full" style={{ position: "relative", display: "block", paddingBlock: 1 }}>
           <span ref={trackRef} aria-hidden="true" className="relative flex w-full" data-track=""
             style={{ display: "flex", height: 10, width: "100%", position: "relative",
               maskImage: stripeMask(cells, markerLabel !== null), maskComposite: "intersect", maskRepeat: "no-repeat" }}>
@@ -709,7 +986,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
               </span>
             </>
           )}
-        </span>
+        </div>
         {hasDetails ? (
           <span className="relative block min-w-0">
             <span aria-hidden="true" className="pointer-events-none invisible absolute inset-x-0 top-0 overflow-hidden">
@@ -720,7 +997,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                 </span>
               </span>
             </span>
-            <span ref={legendRef} className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75" style={{ columnGap: 12 }}>
+            <span ref={legendRef} className="context-bar-legend flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75" style={{ columnGap: 12 }}>
               {visibleBucketsInLegend.map((bucket) => legendItem(bucket))}
               <button ref={moreRef} type="button" aria-expanded={showDetails}
                   aria-label={hiddenLabel ? `Context breakdown, ${hiddenLabel}` : "Context breakdown"} title={hiddenLabel} aria-controls={showDetails ? detailsId : undefined}
@@ -733,61 +1010,65 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
             </span>
           </span>
         ) : null}
-      </div>
-      {showDetails ? (
-        <div id={detailsId} ref={detailsRef} role="region" aria-label="Context breakdown"
-          className="absolute right-1.5 bottom-full z-50 mb-1 max-h-60 w-72 max-w-[calc(100%_-_12px)] overflow-auto rounded-md border border-border bg-popover p-3 text-popover-foreground shadow-md"
-          tabIndex={0}>
-          <p className="m-0 font-medium">Context breakdown</p>
-          {lastTurnChange !== undefined ? (
-            <p className="m-0 mt-1 flex justify-between gap-2">
-              <span className="text-muted-foreground">Last turn</span>
-              <span className="shrink-0 tabular-nums" style={{ color: changeColor(lastTurnChange) }}>{`${formatChange(lastTurnChange)} tokens`}</span>
-            </p>
-          ) : null}
-          {detailBuckets.length > 0 ? (
-            <>
-              <p className="m-0 text-muted-foreground">
-                {source === "Session log" && info?.attribution === "estimated" ? "Session estimate"
-                  : `${source ?? "BB"}${info?.attribution === "estimated" ? " estimate" : ""}`} · % of window
-              </p>
-              <dl className="m-0 mt-2 space-y-1">
-                {detailBuckets.map((bucket) => {
-                  const meta = metaFor(bucket.name, bucket.label);
-                  const color = bucket.name === "unattributed" ? REMAINDER_COLOR : meta.color;
-                  return (
-                    <div key={bucket.name} className="flex justify-between gap-2">
-                      <dt className="flex items-center gap-1"><ColorSquare color={color} />{bucket.label && info?.breakdownSource === "bb" ? bucket.label : meta.label}</dt>
-                      <dd className="m-0 shrink-0 tabular-nums" style={{ display: "grid", gridTemplateColumns: "5em 3.5em", columnGap: 6 }}>
-                        <span style={{ textAlign: "right" }}>{exactTokens.format(bucket.tokens)}</span>
-                        <span style={{ textAlign: "right", color: `color-mix(in srgb, ${color} 70%, var(--popover-foreground))` }}>{formatPercent(bucket.percent)}</span>
-                      </dd>
-                    </div>
-                  );
-                })}
-              </dl>
-              {smartLimit !== null ? (
-                <p className="m-0 mt-2 text-muted-foreground">
-                  {SMART_ZONE_PERCENT}% guide · {exactTokens.format(smartLimit)} tokens
+        {showDetails ? (
+          <div id={detailsId} ref={detailsRef} role="region" aria-label="Context breakdown"
+            className="context-bar-panel absolute inset-x-0 bottom-full z-50 w-full overflow-auto rounded-t-md border border-border bg-popover p-3 text-popover-foreground"
+            style={{ maxHeight: "min(65dvh, 520px, var(--context-panel-room, 520px))", containerType: "inline-size" }}
+            tabIndex={0}>
+            {info && <ModelInput info={info} />}
+            <details open={!(info?.firstInput || info?.latestInput)} className="border-t border-border pt-2">
+              <summary className="cursor-pointer font-medium">Context breakdown</summary>
+              {lastTurnChange !== undefined ? (
+                <p className="m-0 mt-1 flex justify-between gap-2">
+                  <span className="text-muted-foreground">Context change last turn</span>
+                  <span className="shrink-0 tabular-nums" style={{ color: changeColor(lastTurnChange) }}>{`${formatChange(lastTurnChange)} tokens`}</span>
                 </p>
               ) : null}
-            </>
-          ) : null}
-          {history.length > 0 ? (
-            <>
-              <p className="m-0 mt-2 font-medium">Recent activity · text share</p>
-              <dl className="m-0 mt-2 space-y-1">
-                {history.map(({ name, percent }) => (
-                  <div key={name} className="flex justify-between gap-2">
-                    <dt>{metaFor(name).label}</dt>
-                    <dd className="m-0 shrink-0 tabular-nums">{formatPercent(percent)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </>
-          ) : null}
-        </div>
-      ) : null}
+              {detailBuckets.length > 0 ? (
+                <>
+                  <p className="m-0 text-muted-foreground">
+                    {source === "Session log" && info?.attribution === "estimated" ? "Session estimate"
+                      : `${source ?? "BB"}${info?.attribution === "estimated" ? " estimate" : ""}`} · % of window
+                  </p>
+                  <dl className="m-0 mt-2 space-y-1">
+                    {detailBuckets.map((bucket) => {
+                      const meta = metaFor(bucket.name, bucket.label);
+                      const color = bucket.name === "unattributed" ? REMAINDER_COLOR : meta.color;
+                      return (
+                        <div key={bucket.name} className="flex justify-between gap-2">
+                          <dt className="flex items-center gap-1"><ColorSquare color={color} />{bucket.label && info?.breakdownSource === "bb" ? bucket.label : meta.label}</dt>
+                          <dd className="m-0 shrink-0 tabular-nums" style={{ display: "grid", gridTemplateColumns: "5em 3.5em", columnGap: 6 }}>
+                            <span style={{ textAlign: "right" }}>{exactTokens.format(bucket.tokens)}</span>
+                            <span style={{ textAlign: "right", color: `color-mix(in srgb, ${color} 70%, var(--popover-foreground))` }}>{formatPercent(bucket.percent)}</span>
+                          </dd>
+                        </div>
+                      );
+                    })}
+                  </dl>
+                  {smartLimit !== null ? (
+                    <p className="m-0 mt-2 text-muted-foreground">
+                      {SMART_ZONE_PERCENT}% guide · {exactTokens.format(smartLimit)} tokens
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+              {history.length > 0 ? (
+                <>
+                  <p className="m-0 mt-2 font-medium">Recent activity · text share</p>
+                  <dl className="m-0 mt-2 space-y-1">
+                    {history.map(({ name, percent }) => (
+                      <div key={name} className="flex justify-between gap-2">
+                        <dt>{metaFor(name).label}</dt>
+                        <dd className="m-0 shrink-0 tabular-nums">{formatPercent(percent)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              ) : null}
+            </details>
+          </div>
+        ) : null}
+      </div>
       {tip === null ? null : (
         <span id={tipId} ref={tipRef} role="tooltip" className="pointer-events-none fixed z-50 rounded-sm bg-popover px-1.5 py-0.5 text-popover-foreground shadow-md"
           style={{ maxWidth: "calc(100vw - 16px)", overflowWrap: "anywhere" }}>{tip.text}</span>

@@ -260,27 +260,6 @@ const SETUP_BUCKETS = new Set([
 ]);
 
 const inputPanelStyles = `
-.context-bar-shell[data-open="true"] {
-  background: var(--popover);
-  border-radius: 0 0 6px 6px;
-  padding-block: 4px 7px;
-}
-.context-bar-shell[data-open="true"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--border);
-  border-top: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.context-bar-shell[data-open="true"] .context-bar-heading,
-.context-bar-shell[data-open="true"] .context-bar-legend {
-  margin-inline: 8px;
-}
-.context-bar-panel {
-  border-bottom-width: 0;
-}
 .context-input-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, .8fr);
@@ -896,7 +875,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
       }}
       title={markerLabel === null ? summary : `${summary} · ${markerLabel}`}>
       <style>{BAR_FONT_CSS}{changeStyles}{compactStyles}{bucketContrastStyles}{inputPanelStyles}</style>
-      <div className="context-bar-shell relative flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring" data-open={showDetails}>
+      <div className="context-bar-shell relative flex w-full min-w-0 flex-col gap-1 rounded-sm focus-visible:outline focus-visible:outline-ring">
         <span className="context-bar-heading flex items-baseline justify-between gap-3">
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0">
             {showCompact && (
@@ -1012,11 +991,12 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         ) : null}
         {showDetails ? (
           <div id={detailsId} ref={detailsRef} role="region" aria-label="Context breakdown"
-            className="context-bar-panel absolute inset-x-0 bottom-full z-50 w-full overflow-auto rounded-t-md border border-border bg-popover p-3 text-popover-foreground"
-            style={{ maxHeight: "min(65dvh, 520px, var(--context-panel-room, 520px))", containerType: "inline-size" }}
+            className="context-bar-panel absolute inset-x-0 bottom-full z-50 w-full overflow-auto rounded-md border border-border bg-popover p-3 text-popover-foreground"
+            style={{ marginBottom: 6, maxHeight: "min(65dvh, 520px, var(--context-panel-room, 520px))", containerType: "inline-size" }}
             tabIndex={0}>
             {info && <ModelInput info={info} />}
-            <details open={!(info?.firstInput || info?.latestInput)} className="border-t border-border pt-2">
+            <details open={!(info?.firstInput || info?.latestInput)}
+              className={info?.firstInput || info?.latestInput ? "border-t border-border pt-2" : undefined}>
               <summary className="cursor-pointer font-medium">Context breakdown</summary>
               {lastTurnChange !== undefined ? (
                 <p className="m-0 mt-1 flex justify-between gap-2">

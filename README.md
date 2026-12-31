@@ -2,7 +2,7 @@
 
 A context meter above the [BB](https://getbb.app/) composer. Check how much room is left in the current conversation before adding a large prompt or asking the model to read more files. Open the breakdown to see what takes up the most space.
 
-**v0.2.2 · Public beta**
+**v0.2.3 · Public beta**
 
 [Русская версия](README.ru.md)
 
@@ -13,7 +13,7 @@ A context meter above the [BB](https://getbb.app/) composer. Check how much room
 Requires BB 0.52 and plugin SDK 0.6.343 or later.
 
 ```sh
-bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.2.2
+bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.2.3
 ```
 
 Open an existing BB thread and look above the composer. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
@@ -49,6 +49,7 @@ Log estimates distribute the measured tokens by the size of observable blocks. D
 
 ## Versions and credits
 
+- **0.2.3 · Public beta** — the details panel opens as an overlay above the meter without shifting it.
 - **0.2.2 · Public beta** — rollout logs are parsed incrementally, so appending turns no longer re-reads the whole transcript.
 - **0.2.1 · Public beta** — refreshed screenshots from the current interface.
 - **0.2.0 · Public beta** — unified details panel, first and latest input diagnostics, turn usage and cache, and context history.

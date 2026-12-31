@@ -2,6 +2,8 @@
 
 A context meter above the [BB](https://getbb.app/) composer. Check how much room is left in the current conversation before adding a large prompt or asking the model to read more files. Open the breakdown to see what takes up the most space.
 
+**v0.2.0 · Public beta**
+
 [Русская версия](README.ru.md)
 
 ![Context Bar showing the model’s window and its color-coded categories](screenshots/context.png)
@@ -11,10 +13,10 @@ A context meter above the [BB](https://getbb.app/) composer. Check how much room
 Requires BB 0.52 and plugin SDK 0.6.343 or later.
 
 ```sh
-bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.1.0
+bb plugin install git:https://github.com/ttm012/bb-plugins.git@v0.2.0
 ```
 
-Open an existing BB thread and look above the composer. The sections below describe the current source version. Use the build instructions to try these changes locally. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
+Open an existing BB thread and look above the composer. If you have an earlier local version named Context Window Inspector, you can disable it to keep a single meter.
 
 ## Read the meter
 
@@ -42,6 +44,13 @@ With a matching Codex-style session log, **Latest call** shows model input and a
 BB’s context telemetry provides the overall token count and window capacity. When the provider supplies matching categories, the meter uses them. Matching local records can supply estimates for Codex, Agentastic, Mistral Vibe, Devin, and GigaCode when their provider-specific data is available. The optional [`cw-inspect` CLI](https://github.com/androidZzT/context-window-inspector) can fill in missing usage for supported Codex-style logs and supply cache details. To use a nondefault Codex session directory, set `CONTEXT_BAR_CODEX_DIR` for the BB server.
 
 Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. Without a matching breakdown, up to 300 recent BB thread events provide observed text shares. When total usage is known, those shares can be used to estimate token categories. Otherwise they appear as recent activity. Unattributed tokens appear on their own line. The plugin returns aggregates and does not send prompt text or session files to another service.
+
+## Versions and credits
+
+- **0.2.0 · Public beta** — unified details panel, first and latest input diagnostics, turn usage and cache, and context history.
+- **0.1.0 · Initial release** — context meter, category breakdown, and the 50% guide.
+
+Built by [Tural](https://github.com/ttm012) and Mistral.
 
 ## References
 

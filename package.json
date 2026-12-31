@@ -1,7 +1,14 @@
 {
   "name": "bb-plugin-context-bar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Context meter above the BB composer: how full the thread’s context window is, with an estimated breakdown of what fills it.",
+  "author": {
+    "name": "Tural",
+    "url": "https://github.com/ttm012"
+  },
+  "contributors": [
+    { "name": "Mistral" }
+  ],
   "license": "MIT AND LicenseRef-No-Claude",
   "type": "module",
   "repository": {
@@ -26,7 +33,7 @@
   },
   "bb": {
     "name": "Context Bar",
-    "description": "See what fills the model window. Expand the meter for first and latest model input, turn usage, cached input, and context history when session telemetry is available.",
+    "description": "Public beta. See what fills the model window. Expand the meter for first and latest model input, turn usage, cached input, and context history when session telemetry is available.",
     "branding": {
       "icon": "Gauge"
     },

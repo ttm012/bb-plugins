@@ -429,77 +429,69 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
   return (
     <section aria-label="Model input" className="mb-3">
       <div className="context-input-layout">
-        <div className="min-w-0">
-          <section aria-label="Latest call">
-            <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
-              <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput?.tokens ?? 0)} input tokens</span>
-            </p>
-            {latestInput?.cachedTokens !== undefined && latestInput.tokens > 0 && (
-              <p className="m-0 mt-1 flex justify-between gap-2 text-muted-foreground" style={{ fontSize: 11 }}>
-                <span>{exactTokens.format(latestInput.cachedTokens)} cached · {formatPercent(latestInput.cachedTokens / latestInput.tokens * 100)}</span>
-                {latestInput.outputTokens !== undefined && <span>{exactTokens.format(latestInput.outputTokens)} output</span>}
+        <section aria-label="Last turn" className="min-w-0">
+          <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
+            <span>Last turn</span><span className="text-muted-foreground">{lastTurnUsage.calls} {lastTurnUsage.calls === 1 ? "call" : "calls"}</span>
+          </p>
+          <dl className="m-0 mt-2 flex flex-wrap items-start gap-x-5 gap-y-2">
+            <div>
+              <dt className="text-muted-foreground">Input</dt>
+              <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.inputTokens)}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Output</dt>
+              <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens ?? 0)}</dd>
+            </div>
+          </dl>
+          <p className="m-0 mt-3 flex flex-wrap items-baseline justify-between gap-x-2 text-muted-foreground" style={{ fontSize: 11 }}>
+            <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput?.tokens ?? 0)} input tokens</span>
+          </p>
+          <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
+          <InputRows buckets={mainSources} />
+          {otherSources.length > 0 && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-muted-foreground">
+                <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
+                  <span>Other sources</span><span className="tabular-nums">{exactTokens.format(otherTokens)}</span>
+                </span>
+              </summary>
+              <InputRows buckets={otherSources} />
+            </details>
+          )}
+        </section>
+        <section aria-label="Cache" className="context-turn-usage min-w-0">
+          {cacheRate !== null && (
+            <div title={`Cache hit ${formatPercent(cacheRate * 100)} of input tokens`}>
+              <p className="m-0 flex justify-between gap-2">
+                <span className="text-muted-foreground">Cache health</span>
+                <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}>{formatPercent(cacheRate * 100)}</span>
               </p>
-            )}
-            <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
-            <InputRows buckets={mainSources} />
-              {otherSources.length > 0 && (
-                <details className="mt-1">
-                  <summary className="cursor-pointer text-muted-foreground">
-                    <span className="inline-flex justify-between gap-2" style={{ width: "calc(100% - 1em)" }}>
-                      <span>Other sources</span><span className="tabular-nums">{exactTokens.format(otherTokens)}</span>
-                    </span>
-                  </summary>
-                  <InputRows buckets={otherSources} />
-                </details>
-              )}
-            </section>
-        </div>
-        <section aria-label="Last turn usage" className="context-turn-usage min-w-0">
-            <p className="m-0 flex flex-wrap justify-between gap-x-2 font-medium">
-              <span>Last turn usage</span><span className="text-muted-foreground">{lastTurnUsage.calls} {lastTurnUsage.calls === 1 ? "call" : "calls"}</span>
-            </p>
-            <dl className="m-0 mt-2 flex flex-wrap items-start gap-x-5 gap-y-2">
-              <div>
-                <dt className="text-muted-foreground">Input</dt>
-                <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.inputTokens)}</dd>
-                {lastTurnUsage.cachedTokens !== null && lastTurnUsage.inputTokens > 0 && (
-                  <dd className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                    {exactTokens.format(lastTurnUsage.cachedTokens)} cached · {formatPercent(lastTurnUsage.cachedTokens / lastTurnUsage.inputTokens * 100)}
-                    <br />{exactTokens.format(lastTurnUsage.inputTokens - lastTurnUsage.cachedTokens)} uncached
-                  </dd>
-                )}
+              <div className="mt-1" style={{ height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
+                <div style={{ width: `${cacheRate * 100}%`, height: "100%", background: cacheColor(cacheRate) }} />
               </div>
-              <div>
-                <dt className="text-muted-foreground">Output</dt>
-                <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens ?? 0)}</dd>
-              </div>
-            </dl>
-            {cacheRate !== null && (
-              <div className="mt-2" title={`Cache hit ${formatPercent(cacheRate * 100)} of input tokens`}>
-                <p className="m-0 flex justify-between gap-2">
-                  <span className="text-muted-foreground">Cache health</span>
-                  <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}>{formatPercent(cacheRate * 100)}</span>
+              {lastTurnUsage.cachedTokens !== null && lastTurnUsage.inputTokens > 0 && (
+                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                  {exactTokens.format(lastTurnUsage.cachedTokens)} cached
+                  {" · "}{exactTokens.format(lastTurnUsage.inputTokens - lastTurnUsage.cachedTokens)} uncached
                 </p>
-                <div className="mt-1" style={{ height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
-                  <div style={{ width: `${cacheRate * 100}%`, height: "100%", background: cacheColor(cacheRate) }} />
-                </div>
-              </div>
-            )}
-            {info.sessionTotal && (
-              <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
-                Thread total · {exactTokens.format(info.sessionTotal.inputTokens)} input
-                {" · "}{exactTokens.format(info.sessionTotal.cachedTokens)} cached
-                {" · "}{exactTokens.format(info.sessionTotal.outputTokens)} output
-                {info.sessionTotal.reasoningTokens > 0 ? ` · ${exactTokens.format(info.sessionTotal.reasoningTokens)} reasoning` : ""}
-              </p>
-            )}
-          </section>
+              )}
+            </div>
+          )}
+        </section>
       </div>
       <InputHistoryChart samples={chartSamples} />
       {firstInput && (
         <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
           First call · {exactTokens.format(firstInput.tokens)} input tokens
           {setup > 0 ? ` · automatic context ≈${exactTokens.format(setup)}` : ""}
+        </p>
+      )}
+      {info.sessionTotal && (
+        <p className="m-0 mt-1 text-muted-foreground" style={{ fontSize: 11 }}>
+          Thread total · {exactTokens.format(info.sessionTotal.inputTokens)} input
+          {" · "}{exactTokens.format(info.sessionTotal.cachedTokens)} cached
+          {" · "}{exactTokens.format(info.sessionTotal.outputTokens)} output
+          {info.sessionTotal.reasoningTokens > 0 ? ` · ${exactTokens.format(info.sessionTotal.reasoningTokens)} reasoning` : ""}
         </p>
       )}
     </section>

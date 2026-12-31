@@ -52,11 +52,18 @@ const contextWindowSchema = z.object({
     tokens: z.number(),
     cachedTokens: z.number().optional(),
     outputTokens: z.number().optional(),
+    reasoningTokens: z.number().optional(),
     buckets: z.array(bucketSchema),
   }).optional(),
   inputHistory: z.array(inputPointSchema).optional(),
   turnInputHistory: z.array(inputPointSchema).optional(),
   lastTurnUsage: turnUsageSchema.optional(),
+  sessionTotal: z.object({
+    inputTokens: z.number(),
+    cachedTokens: z.number(),
+    outputTokens: z.number(),
+    reasoningTokens: z.number(),
+  }).optional(),
   updatedAt: z.string(),
 });
 export type ContextWindowInfo = z.infer<typeof contextWindowSchema>;
@@ -1135,7 +1142,10 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
-  async function readBbTokenUsage(threadId: string): Promise<{ tokens: number; cachedTokens?: number; outputTokens?: number } | null> {
+  async function readBbTokenUsage(threadId: string): Promise<{
+    last: { tokens: number; cachedTokens?: number; outputTokens?: number; reasoningTokens?: number };
+    total?: { inputTokens: number; cachedTokens: number; outputTokens: number; reasoningTokens: number };
+  } | null> {
     try {
       const events = await bb.sdk.threads.events.list({
         threadId,
@@ -1143,18 +1153,31 @@ export default async function plugin(bb: BbPluginApi) {
         order: "desc",
         limit: 1,
       });
-      const data = events[0]?.data as { tokenUsage?: { last?: Record<string, unknown> } } | undefined;
+      const data = events[0]?.data as { tokenUsage?: { last?: Record<string, unknown>; total?: Record<string, unknown> } } | undefined;
       const last = data?.tokenUsage?.last;
       if (!last) return null;
-      const input = typeof last.inputTokens === "number" && Number.isFinite(last.inputTokens) ? last.inputTokens : null;
-      const cached = typeof last.cachedInputTokens === "number" && Number.isFinite(last.cachedInputTokens) ? last.cachedInputTokens : null;
-      const output = typeof last.outputTokens === "number" && Number.isFinite(last.outputTokens) ? last.outputTokens : null;
+      const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+      const input = number(last.inputTokens);
+      const cached = number(last.cachedInputTokens);
+      const output = number(last.outputTokens);
+      const reasoning = number(last.reasoningOutputTokens);
       const tokens = input === null ? null : cached !== null && cached > input ? input + cached : input;
       if (tokens === null || tokens <= 0) return null;
+      const totalRaw = data?.tokenUsage?.total;
+      const total = totalRaw === undefined ? undefined : {
+        inputTokens: number(totalRaw.inputTokens) ?? 0,
+        cachedTokens: number(totalRaw.cachedInputTokens) ?? 0,
+        outputTokens: number(totalRaw.outputTokens) ?? 0,
+        reasoningTokens: number(totalRaw.reasoningOutputTokens) ?? 0,
+      };
       return {
-        tokens,
-        ...(cached !== null && cached <= tokens ? { cachedTokens: cached } : {}),
-        ...(output !== null ? { outputTokens: output } : {}),
+        last: {
+          tokens,
+          ...(cached !== null && cached <= tokens ? { cachedTokens: cached } : {}),
+          ...(output !== null ? { outputTokens: output } : {}),
+          ...(reasoning !== null ? { reasoningTokens: reasoning } : {}),
+        },
+        ...(total === undefined ? {} : { total }),
       };
     } catch {
       return null;
@@ -1316,7 +1339,8 @@ export default async function plugin(bb: BbPluginApi) {
     if (info.latestInput === undefined && info.found) {
       const tokenUsage = await readBbTokenUsage(threadId);
       if (tokenUsage !== null) {
-        info = { ...info, latestInput: { ...tokenUsage, buckets: info.buckets } };
+        info = { ...info, latestInput: { ...tokenUsage.last, buckets: info.buckets },
+          ...(tokenUsage.total === undefined ? {} : { sessionTotal: tokenUsage.total }) };
       }
     }
     return info;

@@ -421,6 +421,12 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
             <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
               <span>Latest call</span><span className="tabular-nums">{exactTokens.format(latestInput?.tokens ?? 0)} input tokens</span>
             </p>
+            {latestInput?.cachedTokens !== undefined && latestInput.tokens > 0 && (
+              <p className="m-0 mt-1 flex justify-between gap-2 text-muted-foreground" style={{ fontSize: 11 }}>
+                <span>{exactTokens.format(latestInput.cachedTokens)} cached · {formatPercent(latestInput.cachedTokens / latestInput.tokens * 100)}</span>
+                {latestInput.outputTokens !== undefined && <span>{exactTokens.format(latestInput.outputTokens)} output</span>}
+              </p>
+            )}
             <p className="m-0 mt-1 mb-2 text-muted-foreground">Estimated breakdown</p>
             <InputRows buckets={mainSources} />
               {otherSources.length > 0 && (
@@ -470,6 +476,14 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
                 <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.outputTokens ?? 0)}</dd>
               </div>
             </dl>
+            {info.sessionTotal && (
+              <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
+                Thread total · {exactTokens.format(info.sessionTotal.inputTokens)} input
+                {" · "}{exactTokens.format(info.sessionTotal.cachedTokens)} cached
+                {" · "}{exactTokens.format(info.sessionTotal.outputTokens)} output
+                {info.sessionTotal.reasoningTokens > 0 ? ` · ${exactTokens.format(info.sessionTotal.reasoningTokens)} reasoning` : ""}
+              </p>
+            )}
           </section>
       </div>
       <InputHistoryChart samples={chartSamples} />

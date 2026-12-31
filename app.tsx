@@ -423,6 +423,9 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
   const otherTokens = otherSources.reduce((total, bucket) => total + bucket.tokens, 0);
   const turnInputHistory = info.turnInputHistory ?? [];
   const cacheRate = cacheHitRate(info);
+  const cachedTokens = lastTurnUsage.cachedTokens ?? latestInput?.cachedTokens ?? null;
+  const inputTokens = lastTurnUsage.inputTokens > 0 ? lastTurnUsage.inputTokens : (latestInput?.tokens ?? 0);
+  const uncachedTokens = cachedTokens !== null && inputTokens > 0 ? Math.max(0, inputTokens - cachedTokens) : null;
   const chartSamples = turnInputHistory.length > 0
     ? turnInputHistory
     : [{ tokens: 0, window: info.windowTokens || 1, afterCompaction: false }];
@@ -469,12 +472,19 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
               <div className="mt-1" style={{ height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
                 <div style={{ width: `${cacheRate * 100}%`, height: "100%", background: cacheColor(cacheRate) }} />
               </div>
-              {lastTurnUsage.cachedTokens !== null && lastTurnUsage.inputTokens > 0 && (
-                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                  {exactTokens.format(lastTurnUsage.cachedTokens)} cached
-                  {" · "}{exactTokens.format(lastTurnUsage.inputTokens - lastTurnUsage.cachedTokens)} uncached
-                </p>
+              {cachedTokens !== null && inputTokens > 0 && uncachedTokens !== null && (
+                <>
+                  <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                    {exactTokens.format(cachedTokens)} of {exactTokens.format(inputTokens)} input tokens reused
+                  </p>
+                  <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                    {exactTokens.format(uncachedTokens)} uncached · {formatPercent(uncachedTokens / inputTokens * 100)} processed fresh
+                  </p>
+                </>
               )}
+              <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
+                The prompt cache reuses an unchanged prefix between calls; a low hit rate means more tokens are processed fresh.
+              </p>
             </div>
           )}
         </section>
@@ -905,7 +915,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                 {cacheRate !== null ? (
                   <span className="tabular-nums" style={{ color: cacheColor(cacheRate) }}
                     title={`Cache hit rate ${formatPercent(cacheRate * 100)} of input tokens`}>
-                    {`· cache ${formatPercent(cacheRate * 100)}`}
+                    {`cache ${formatPercent(cacheRate * 100)}`}
                   </span>
                 ) : null}
               </span>

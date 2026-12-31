@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-context-bar",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Context meter above the BB composer: how full the thread’s context window is, with an estimated breakdown of what fills it.",
   "author": {
     "name": "Tural",

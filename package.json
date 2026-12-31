@@ -26,7 +26,7 @@
   },
   "bb": {
     "name": "Context Bar",
-    "description": "See how much context is left in a BB conversation and what fills it. The meter above the composer shows token usage, model capacity, and a breakdown by category when available.",
+    "description": "See what fills the model window. Expand the meter for first and latest model input, turn usage, cached input, and context history when session telemetry is available.",
     "branding": {
       "icon": "Gauge"
     },

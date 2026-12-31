@@ -19,9 +19,15 @@ Open an existing BB thread and look above the composer. The sections below descr
 ## Read the meter
 
 - The left side shows fill and tokens used. The right side shows the window size.
-- The thin mark shows **50%** of the model window as a visual guide. The provider controls the model limit and when compaction happens. Around the mark, the percentage has extra precision.
+- The thin mark shows **50%** of the model window as a visual guide. Around the mark, the percentage has extra precision. The **compact** action appears from 45% when the thread has a context reading.
 - Colored segments show each visible category’s share of the full window. Categories too small to fill a stripe share an occupied section. Free space is shown in gray.
 - Hover or focus a label, or tap it on mobile, to highlight its segment and see the exact count used by the breakdown. Open **+tokens** or **Details** for the full breakdown. The **+** number is the sum of occupied tokens whose labels are hidden.
+
+### Read the expanded panel
+
+Open **+tokens** or **Details** to expand the panel above the meter. The panel shares the meter’s width and stacks its sections on narrow screens.
+
+With a matching Codex-style session log, **Latest call** shows model input and an estimated breakdown by source. **First call** shows the initial input and the estimated share of automatically supplied context. **Last turn usage** sums input and output across the recorded calls in the last completed turn. Cached tokens are included in input and shown underneath it. The history chart shows the last call’s input as a share of the window for each recorded turn. Its trend colors follow the 45% and 50% guides, and points after compaction are marked when the log provides the event.
 
 ### Categories
 
@@ -33,9 +39,9 @@ Open an existing BB thread and look above the composer. The sections below descr
 
 ### Data and accuracy
 
-BB’s context telemetry provides the overall token count and window capacity. When the provider supplies matching categories, the meter uses them. For Codex, Agentastic, and Mistral Vibe, matching logs on the BB server machine can provide an estimated breakdown. The optional [`cw-inspect` CLI](https://github.com/androidZzT/context-window-inspector) can fill in missing usage for supported Codex-style logs and supply cache details. To use a nondefault Codex session directory, set `CONTEXT_BAR_CODEX_DIR` for the BB server.
+BB’s context telemetry provides the overall token count and window capacity. When the provider supplies matching categories, the meter uses them. Matching local records can supply estimates for Codex, Agentastic, Mistral Vibe, Devin, and GigaCode when their provider-specific data is available. The optional [`cw-inspect` CLI](https://github.com/androidZzT/context-window-inspector) can fill in missing usage for supported Codex-style logs and supply cache details. To use a nondefault Codex session directory, set `CONTEXT_BAR_CODEX_DIR` for the BB server.
 
-Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. When no provider breakdown or local log matches, the details show the share of observed text bytes from up to 300 recent BB thread events. These shares describe recent activity separately from the token meter. Unattributed tokens appear on their own line. The plugin returns aggregates and does not send prompt text or session files to another service.
+Log estimates distribute the measured tokens by the size of observable blocks. Different kinds of text can tokenize differently. Without a matching breakdown, up to 300 recent BB thread events provide observed text shares. When total usage is known, those shares can be used to estimate token categories. Otherwise they appear as recent activity. Unattributed tokens appear on their own line. The plugin returns aggregates and does not send prompt text or session files to another service.
 
 ## References
 

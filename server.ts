@@ -36,6 +36,7 @@ const contextWindowSchema = z.object({
   usageEstimated: z.boolean(),
   breakdownSource: z.enum(["bb", "rollout", "vibe", "inspector"]).optional(),
   history: z.array(z.object({ name: z.string(), percent: z.number() })),
+  lastTurnChange: z.object({ id: z.string(), before: z.number().int(), after: z.number().int() }).optional(),
   firstInput: z.object({ tokens: z.number(), buckets: z.array(bucketSchema) }).nullable(),
   updatedAt: z.string(),
 });
@@ -324,6 +325,7 @@ function toolDefinitionKey(tool: LogItem) {
 async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInfo): Promise<{
   buckets: ContextBucket[];
   firstInput: ContextWindowInfo["firstInput"];
+  lastTurnChange?: ContextWindowInfo["lastTurnChange"];
 }> {
   const items: Weights = new Map();
   const defs = new Map<string, LogItem>();
@@ -332,6 +334,12 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
   let firstInput: ContextWindowInfo["firstInput"] = null;
   let firstRequest: Weights | null = null;
   let lastMeasured: Weights | null = null;
+  type Sample = { tokens: number; window: number; model: string };
+  let model: string | null = null;
+  let sample: Sample | null = null;
+  let turn: { id: string; before: Sample | null; measured: boolean } | null = null;
+  let completedChange: { change: NonNullable<ContextWindowInfo["lastTurnChange"]>; window: number; model: string } | null = null;
+
 
   const withSetup = () => {
     const weights = new Map(items);
@@ -389,9 +397,31 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
         addWeight(items, "summaries", payload.message);
       }
       lastMeasured = null;
+    } else if (record?.type === "turn_context") {
+      model = typeof payload.model === "string" ? payload.model : null;
+    } else if (record?.type === "event_msg" && payload.type === "task_started") {
+      turn = typeof payload.turn_id === "string" ? { id: payload.turn_id, before: sample, measured: false } : null;
+    } else if (record?.type === "event_msg" && payload.type === "turn_aborted") {
+      turn = null;
+      completedChange = null;
+    } else if (record?.type === "event_msg" && payload.type === "task_complete") {
+      const before = turn?.before;
+      if (turn && payload.turn_id === turn.id) {
+        completedChange = before && sample && turn.measured && before.model === sample.model && before.window === sample.window
+          ? { change: { id: turn.id, before: before.tokens, after: sample.tokens }, window: sample.window, model: sample.model }
+          : null;
+        turn = null;
+      }
     } else if (record?.type === "event_msg" && payload.type === "token_count") {
       const usageInfo = asItem(payload.info);
-      const firstTokens = positiveTokens(asItem(usageInfo?.last_token_usage)?.input_tokens);
+      const lastUsage = asItem(usageInfo?.last_token_usage);
+      const total = positiveTokens(lastUsage?.total_tokens);
+      const window = positiveTokens(usageInfo?.model_context_window);
+      if (total !== null && window !== null && model) {
+        sample = { tokens: total, window, model };
+        if (turn) turn.measured = true;
+      }
+      const firstTokens = positiveTokens(lastUsage?.input_tokens);
       if (firstTokens !== null) {
         lastMeasured = withSetup();
         if (firstInput === null) {
@@ -404,6 +434,9 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
   return {
     buckets: sumWeights(lastMeasured ?? withSetup(), usage.usedTokens, usage.windowTokens),
     firstInput,
+    lastTurnChange: completedChange?.model === model && completedChange.window === usage.windowTokens
+      ? completedChange.change
+      : undefined,
   };
 }
 
@@ -852,7 +885,7 @@ export default async function plugin(bb: BbPluginApi) {
                   });
                 }
               }
-              info = { ...info, firstInput: breakdown.firstInput };
+              info = { ...info, firstInput: breakdown.firstInput, lastTurnChange: breakdown.lastTurnChange };
               if (breakdown.buckets.length > 0) {
                 info = { ...info, buckets: breakdown.buckets, attribution: "estimated", breakdownSource: "rollout" };
               }
@@ -876,7 +909,9 @@ export default async function plugin(bb: BbPluginApi) {
 
   function matchingContext(threadId: string, usage: NativeUsage | null): ContextWindowInfo | undefined {
     const cached = infoCache.get(threadId);
-    if (!cached || !usage || usage.snapshot || Date.now() - cached.at >= REFRESH_MS) return;
+    if (!cached || !usage || usage.snapshot) return;
+    // The rollout can record task completion after the final token count.
+    if (Date.now() - cached.at >= (cached.info.breakdownSource === "rollout" ? 5_000 : REFRESH_MS)) return;
     const info = cached.info;
     if (info.found && info.breakdownSource !== "bb" && info.usedTokens === usage.usedTokens &&
         info.windowTokens === usage.modelContextWindow && !!info.usageEstimated === !!usage.estimated) return info;

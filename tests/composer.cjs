@@ -26,8 +26,8 @@ function flat(node) {
   if (!node || typeof node !== "object") return [];
   return [node, ...flat(node.props?.children)];
 }
-function render(info, open = false, fit = null, trackWidth = 308) {
-  states = [info, false, open, fit, trackWidth, null];
+function render(info, open = false, fit = null, trackWidth = 308, flash) {
+  states = [info, false, open, fit, trackWidth, null, flash];
   return flat(mod.exports.ContextBar({ threadId: "test" }));
 }
 const base = {
@@ -46,22 +46,23 @@ const tick = nodes => nodes.find(node => node.props["aria-label"]?.startsWith("S
 const usage = render(base);
 const track = firstTrack(usage);
 assert.deepEqual(labels(track), ["Outputs", "MCP outputs", "Prompt"]);
-assert.equal(track.props.children[1].props.style.width, "30%");
-assert.deepEqual(widths(track).map(width => Math.round(width * 0.3)), [16, 12, 2]);
-assert.ok(track.props.style.maskImage.includes("data:image/svg+xml"));
+assert.equal(parseFloat(track.props.children[1].props.style.width), 19 / 62 * 100);
+assert.deepEqual(widths(track).map(width => Math.round(width * 19 / 100)), [10, 7, 2]);
+assert.equal(typeof segments(track)[0].props.onMouseEnter, "function");
+assert.ok(track.props.style.maskImage.startsWith("repeating-linear-gradient("));
 assert.ok(segments(track).every(segment => !segment.props.style.maskImage && !segment.props.style.minWidth));
 const tinyTrack = firstTrack(render({ ...base, buckets: [
   { name: "tool_results", tokens: 142490, percent: 29.998 },
   { name: "skills", tokens: 10, percent: 0.002 },
 ] }));
-assert.equal(tinyTrack.props.children[1].props.style.width, "30%");
+assert.equal(parseFloat(tinyTrack.props.children[1].props.style.width), 19 / 62 * 100);
 assert.equal(segments(tinyTrack).length, 1);
 const smallTrack = firstTrack(render({ ...base, buckets: [
   { name: "tool_results", tokens: 139650, percent: 29.4 },
   { name: "skills", tokens: 2850, percent: 0.6 },
 ] }));
 assert.equal(segments(smallTrack).length, 1);
-assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 2) < 1e-8);
+assert.ok(Math.abs(parseFloat(smallTrack.props.children[1].props.children[1].props.style.width) - 100 / 19) < 1e-8);
 const preview = render({ ...base, buckets: [], preview: true });
 assert.ok(preview.some(node => node.props.children === "30%"));
 assert.ok(!preview.some(node => node.props["aria-expanded"] != null));
@@ -77,11 +78,21 @@ assert.ok(roundDown.some(node => node.props.children === "29%"));
 assert.ok(usage.some(node => node.props.title?.includes("142,500 of 475,000 tokens")));
 assert.equal(tick(usage).props["aria-label"], "Smart zone 50% · 237,500");
 assert.equal(tick(usage).props.style.position, "absolute");
-assert.equal(tick(usage).props.style.width, 24);
+assert.equal(tick(usage).props.style.width, 5);
 assert.equal(tick(usage).props.style.height, 24);
 assert.equal(tick(usage).props.children.props.style.width, 1.5);
-for (const [usedPercent, label] of [[49.6, "49.6%"], [50, "50%"], [50.4, "50.4%"], [49.99, "<50%"]]) {
-  assert.ok(render({ ...base, usedPercent }).some(node => node.props.children === label));
+assert.match(tick(usage).props.children.props.style.backgroundColor, /^var\(--diff-removed,/);
+for (const [usedPercent, label, color] of [
+  [44, "44%", undefined],
+  [45, "45%", /^color-mix/],
+  [49.6, "49.6%", /^color-mix/],
+  [49.99, "<50%", /^color-mix/],
+  [50, "50%", /^var\(--diff-removed,/],
+  [50.4, "50.4%", /^var\(--diff-removed,/],
+]) {
+  const percent = render({ ...base, usedPercent }).find(node => node.props.children === label);
+  if (color) assert.match(percent.props.style.color, color);
+  else assert.equal(percent.props.style.color, undefined);
 }
 assert.ok(usage.some(n => n.props.style?.paddingBlock === 1));
 assert.equal(tick(render({ ...base, windowTokens: 100000 })).props["aria-label"], "Smart zone 50% · 50,000");
@@ -108,11 +119,14 @@ assert.ok(activity.includes("Unattributed"));
 assert.ok(activity.includes("Recent activity · text share"));
 assert.ok(activity.includes("100.0%"));
 assert.ok(activity.includes("Activity"));
-const estimated = contents(render({
+const estimatedNodes = render({
   ...base, breakdownSource: "rollout", attribution: "estimated", usageEstimated: true,
-}, true));
+}, true);
+const estimated = contents(estimatedNodes);
 assert.ok(estimated.includes("30%"));
-assert.ok(estimated.includes("57,000 · 12.0%"));
+const mcpShare = estimatedNodes.find(node => node.props.children === "12.0%");
+assert.match(mcpShare.props.style.color, /^color-mix\(in srgb, #65a998 /);
+assert.ok(estimatedNodes.some(node => node.type === "dd" && node.props.children[0] === "57,000 · " && node.props.children[1] === mcpShare));
 assert.ok(estimated.includes("Session estimate"));
 assert.ok(estimated.includes("Prompt"));
 assert.ok(estimated.every(text => !/[≈=]/.test(text)));
@@ -123,4 +137,17 @@ assert.equal(button(render(base, false, 3)).children, "Details");
 const withRemainder = { ...base, buckets: base.buckets.slice(0, 2) };
 assert.equal(button(render(withRemainder, false, 2)).title, "57,000 hidden tokens");
 assert.equal(button(fallback).children, "Activity");
+for (const [before, after, label, color] of [
+  [130500, 142500, "+12k", /^var\(--diff-removed,/],
+  [154500, 142500, "−12k", /^var\(--diff-added,/],
+]) {
+  const change = { id: "turn", before, after };
+  const nodes = render({ ...base, lastTurnChange: change }, true, null, 308, change);
+  const indicators = nodes.filter(node => node.props["data-context-turn-change"] !== undefined);
+  assert.equal(indicators.length, 2);
+  assert.equal(indicators[0].props.children, label);
+  assert.match(indicators[0].props.style.color, color);
+  assert.match(indicators[1].props.style.backgroundColor, color);
+  assert.match(nodes.find(node => node.props.children === `${label} tokens`).props.style.color, color);
+}
 console.log("Passed: legend/segment order, colors, 50% geometry, overfull and small windows, single track");

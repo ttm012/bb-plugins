@@ -184,6 +184,32 @@ assert.ok(info.buckets.some(({ name }) => name === "mcp_calls"));
 assert.equal(info.breakdownSource, "rollout");
 assert.ok(!info.firstInput.buckets.some(({ name }) => name === "mcp_outputs" || name === "tool_results"));
 assert.ok(rpcContract.contextWindow.output.safeParse(info).success);
+const startTurn = (id, model) => [
+  { type: "event_msg", payload: { type: "task_started", turn_id: id } },
+  { type: "turn_context", payload: { model } },
+];
+const tokens = (total) => ({
+  type: "event_msg",
+  payload: { type: "token_count", info: { model_context_window: 8000, last_token_usage: { total_tokens: total } } },
+});
+const endTurn = (id) => ({ type: "event_msg", payload: { type: "task_complete", turn_id: id } });
+const turnRecords = [
+  ...startTurn("first", "test"), tokens(4800), endTurn("first"),
+  ...startTurn("second", "test"), tokens(5600), endTurn("second"),
+];
+for (const [id, extra, usedTokens, expected] of [
+  ["growth", [], 5600, { id: "second", before: 4800, after: 5600 }],
+  ["active", [...startTurn("third", "test"), tokens(3400)], 3400, { id: "second", before: 4800, after: 5600 }],
+  ["shrink", [...startTurn("third", "test"), tokens(3400), endTurn("third")], 3400, { id: "third", before: 5600, after: 3400 }],
+  ["different-model", [...startTurn("third", "other"), tokens(3400), endTurn("third")], 3400, undefined],
+]) {
+  await writeFile(join(fixture, "sessions", `rollout-${id}.jsonl`), [...fixtureRecords, ...turnRecords, ...extra].map(JSON.stringify).join("\n"));
+  events = async () => [{ data: { providerThreadId: id } }];
+  context = async () => ({ usage: { ...baseUsage, usedTokens } });
+  assert.deepEqual((await handler({ threadId: id })).lastTurnChange, expected);
+}
+console.log("Passed: completed-turn context changes, active turn, and model change");
+
 console.log("Passed: first-request input, tool schemas, prompt deduplication, and output exclusion");
 console.log("Passed: native snapshot, provider-independent fallback, missing usage, oversized categories, optional source failure");
 

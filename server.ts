@@ -431,12 +431,13 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
       }
     }
   }
+  const lastTurnChange = completedChange?.model === model && completedChange.window === usage.windowTokens
+    ? completedChange.change
+    : undefined;
   return {
     buckets: sumWeights(lastMeasured ?? withSetup(), usage.usedTokens, usage.windowTokens),
     firstInput,
-    lastTurnChange: completedChange?.model === model && completedChange.window === usage.windowTokens
-      ? completedChange.change
-      : undefined,
+    ...(lastTurnChange === undefined ? {} : { lastTurnChange }),
   };
 }
 
@@ -885,7 +886,7 @@ export default async function plugin(bb: BbPluginApi) {
                   });
                 }
               }
-              info = { ...info, firstInput: breakdown.firstInput, lastTurnChange: breakdown.lastTurnChange };
+              info = { ...info, firstInput: breakdown.firstInput, ...(breakdown.lastTurnChange === undefined ? {} : { lastTurnChange: breakdown.lastTurnChange }) };
               if (breakdown.buckets.length > 0) {
                 info = { ...info, buckets: breakdown.buckets, attribution: "estimated", breakdownSource: "rollout" };
               }

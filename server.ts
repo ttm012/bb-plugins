@@ -34,7 +34,7 @@ const contextWindowSchema = z.object({
   buckets: z.array(bucketSchema),
   attribution: z.enum(["reported", "estimated"]).nullable(),
   usageEstimated: z.boolean(),
-  breakdownSource: z.enum(["bb", "rollout", "vibe", "inspector"]).optional(),
+  breakdownSource: z.enum(["bb", "rollout", "vibe", "inspector", "devin", "gigacode", "thread"]).optional(),
   history: z.array(z.object({ name: z.string(), percent: z.number() })),
   lastTurnChange: z.object({ id: z.string(), before: z.number().int(), after: z.number().int() }).optional(),
   firstInput: z.object({ tokens: z.number(), buckets: z.array(bucketSchema) }).nullable(),
@@ -445,6 +445,111 @@ async function readRolloutBreakdown(sessionPath: string, usage: ContextWindowInf
     firstInput,
     ...(lastTurnChange === undefined ? {} : { lastTurnChange }),
   };
+}
+
+const DEVIN_DB = process.env.CONTEXT_BAR_DEVIN_DB ??
+  join(homedir(), ".local", "share", "devin", "cli", "sessions.db");
+
+interface DevinMessage {
+  role?: string;
+  content?: string;
+  calls?: string;
+  thinking?: string;
+}
+
+async function readDevinBreakdown(sessionId: string, usage: ContextWindowInfo): Promise<ContextBucket[] | null> {
+  if (!existsSync(DEVIN_DB)) return null;
+  const query = "select json_extract(chat_message,'$.role') as role, json_extract(chat_message,'$.content') as content, json_extract(chat_message,'$.tool_calls') as calls, json_extract(chat_message,'$.thinking.thinking') as thinking from message_nodes where session_id='" + sessionId + "' order by node_id";
+  const { stdout } = await execFileAsync("sqlite3", ["-readonly", "-json", DEVIN_DB, query], { maxBuffer: 64 * 1024 * 1024 });
+  const rows = JSON.parse(stdout || "[]") as DevinMessage[];
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const weights: Weights = new Map();
+  for (const row of rows) {
+    if (row.role === "system") {
+      addWeight(weights, "system_or_base_instructions", row.content);
+    } else if (row.role === "user") {
+      addWeight(weights, "messages", row.content);
+    } else if (row.role === "assistant") {
+      addWeight(weights, "messages", row.content);
+      addWeight(weights, "reasoning", row.thinking);
+      addWeight(weights, "tool_calls", row.calls);
+    } else if (row.role === "tool") {
+      addWeight(weights, "tool_results", row.content);
+    }
+  }
+  const buckets = sumWeights(weights, usage.usedTokens, usage.windowTokens);
+  return buckets.length > 0 ? buckets : null;
+}
+
+const GIGACODE_DIR = process.env.CONTEXT_BAR_GIGACODE_DIR ?? join(homedir(), ".gigacode");
+
+interface GigacodePart {
+  text?: string;
+  thought?: boolean;
+  functionCall?: unknown;
+  functionResponse?: unknown;
+}
+
+interface GigacodeRecord {
+  type?: string;
+  model?: string;
+  contextWindowSize?: number;
+  usageMetadata?: { totalTokenCount?: number; promptTokenCount?: number; candidatesTokenCount?: number };
+  message?: { parts?: GigacodePart[] };
+}
+
+async function findGigacodeChat(sessionId: string): Promise<string | null> {
+  const projectsDir = join(GIGACODE_DIR, "projects");
+  try {
+    for (const project of await readdir(projectsDir)) {
+      const path = join(projectsDir, project, "chats", `${sessionId}.jsonl`);
+      if (existsSync(path)) return path;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function readGigacodeSnapshot(sessionId: string): Promise<{
+  usedTokens: number; windowTokens: number; model?: string; buckets: ContextBucket[];
+} | null> {
+  const path = await findGigacodeChat(sessionId);
+  if (path === null) return null;
+  const text = await readFile(path, "utf8");
+  const weights: Weights = new Map();
+  let usedTokens = 0;
+  let windowTokens = 0;
+  let model: string | undefined;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue;
+    let record: GigacodeRecord;
+    try {
+      record = JSON.parse(line) as GigacodeRecord;
+    } catch {
+      continue;
+    }
+    if (record.type === "assistant") {
+      const total = record.usageMetadata?.totalTokenCount;
+      if (Number.isFinite(total) && total! > 0) usedTokens = total!;
+      if (Number.isFinite(record.contextWindowSize) && record.contextWindowSize! > 0) windowTokens = record.contextWindowSize!;
+      if (typeof record.model === "string") model = record.model;
+    }
+    for (const part of record.message?.parts ?? []) {
+      if (typeof part.text === "string") {
+        if (part.thought) addWeight(weights, "reasoning", part.text);
+        else if (record.type === "user" && /^<system_instructions[>\s]/.test(part.text.trimStart())) {
+          addInstructions(weights, "system_or_base_instructions", part.text);
+        } else addWeight(weights, "messages", part.text);
+      } else if (part.functionCall) {
+        addWeight(weights, "tool_calls", part.functionCall);
+      } else if (part.functionResponse) {
+        addWeight(weights, "tool_results", part.functionResponse);
+      }
+    }
+  }
+  if (!(usedTokens > 0) || !(windowTokens > 0)) return null;
+  return { usedTokens, windowTokens, model, buckets: sumWeights(weights, usedTokens, windowTokens) };
 }
 
 const REFRESH_MS = 30_000;
@@ -870,6 +975,39 @@ export default async function plugin(bb: BbPluginApi) {
             }
             info = { ...info, buckets: vibeBuckets(vibe.breakdown, info, split), attribution: "estimated", breakdownSource: "vibe" };
           } else {
+            if (provider === "acp-gigacode") {
+              try {
+                const snap = await readGigacodeSnapshot(id);
+                if (snap !== null) {
+                  info = {
+                    ...info,
+                    found: true,
+                    sessionId: id,
+                    model: snap.model ?? null,
+                    usedTokens: snap.usedTokens,
+                    windowTokens: snap.windowTokens,
+                    usedPercent: snap.usedTokens / snap.windowTokens * 100,
+                    remainingTokens: Math.max(0, snap.windowTokens - snap.usedTokens),
+                    attribution: "estimated",
+                    breakdownSource: "gigacode",
+                    buckets: snap.buckets,
+                    updatedAt: new Date().toISOString(),
+                  };
+                }
+              } catch (cause) {
+                bb.log.warn(`gigacode breakdown failed for ${threadId}: ${String(cause)}`);
+              }
+            }
+            if (provider === "acp-devin" && info.found) {
+              try {
+                const devinBuckets = await readDevinBreakdown(id, info);
+                if (devinBuckets !== null) {
+                  info = { ...info, buckets: devinBuckets, attribution: "estimated", breakdownSource: "devin" };
+                }
+              } catch (cause) {
+                bb.log.warn(`devin breakdown failed for ${threadId}: ${String(cause)}`);
+              }
+            }
             const path = await findSessionFile(threadId, id);
             const report = path === null ? null : await inspectSession(path);
             if (report?.session_id === id) {
@@ -909,6 +1047,21 @@ export default async function plugin(bb: BbPluginApi) {
         info = { ...info, history: await recentHistory(threadId) };
       } catch (cause) {
         bb.log.warn(`thread history lookup failed for ${threadId}: ${String(cause)}`);
+      }
+    }
+    if (info.buckets.length === 0 && info.found && info.history.length > 0) {
+      const total = info.history.reduce((sum, item) => sum + item.percent, 0);
+      if (total > 0) {
+        const buckets = info.history
+          .filter((item) => item.percent > 0)
+          .map((item) => {
+            const tokens = Math.round(info.usedTokens * item.percent / total);
+            return { name: item.name, tokens, percent: tokens / info.windowTokens * 100 };
+          })
+          .filter((bucket) => bucket.tokens > 0);
+        if (buckets.length > 0) {
+          info = { ...info, buckets, attribution: "estimated", breakdownSource: "thread", history: [] };
+        }
       }
     }
     return info;

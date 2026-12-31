@@ -96,27 +96,25 @@ assert.deepEqual(first, second);
 assert.equal(calls, 2);
 assert.equal(first.found, true);
 assert.equal(first.usageEstimated, true);
-assert.equal(first.attribution, null);
-assert.deepEqual(first.buckets, []);
+assert.equal(first.attribution, "estimated");
+assert.equal(first.breakdownSource, "thread");
 assert.equal(first.usedTokens, 3600);
-assert.ok(first.history.some(({ name }) => name === "mcp_outputs"));
-assert.ok(first.history.some(({ name }) => name === "tool_results"));
-assert.ok(!first.history.some(({ name }) => name === "skills"));
+assert.ok(first.buckets.some(({ name }) => name === "mcp_outputs"));
+assert.ok(first.buckets.some(({ name }) => name === "tool_results"));
+assert.ok(!first.buckets.some(({ name }) => name === "skills"));
+assert.deepEqual(first.history, []);
 
 events = async () => [
   { type: "item/completed", data: { item: { type: "fileRead", path: "foo/SKILL.md", content: "instructions" } } },
 ];
 info = await handler({ threadId: "confirmed-skill-read" });
-assert.deepEqual(info.buckets, []);
-assert.deepEqual(info.history, [
-  { name: "tool_calls", percent: 50 },
-  { name: "skills", percent: 50 },
-]);
+assert.deepEqual(info.history, []);
+assert.deepEqual(info.buckets.map(({ name }) => name).sort(), ["skills", "tool_calls"]);
 
 events = async () => [{ type: "client/turn/requested", data: { input: [{ type: "text", text: "ok" }] } }];
 info = await handler({ threadId: "one-event" });
-assert.deepEqual(info.buckets, []);
-assert.deepEqual(info.history, [{ name: "messages", percent: 100 }]);
+assert.deepEqual(info.history, []);
+assert.deepEqual(info.buckets.map(({ name }) => name), ["messages"]);
 
 context = async () => ({ usage: null });
 events = async () => [];

@@ -83,7 +83,7 @@ assert.equal(tick(usage).props.style.position, "absolute");
 assert.equal(tick(usage).props.style.width, 5);
 assert.equal(tick(usage).props.style.height, 24);
 assert.equal(tick(usage).props.children.props.style.width, 1.5);
-assert.match(tick(usage).props.children.props.style.backgroundColor, /^var\(--diff-removed,/);
+assert.match(tick(usage).props.children.props.style.backgroundColor, /^color-mix\(in srgb, var\(--diff-removed,/);
 for (const [usedPercent, label, color] of [
   [44, "44%", undefined],
   [45, "45%", /^color-mix/],
@@ -119,16 +119,16 @@ const activity = contents(render({
 }, true));
 assert.ok(activity.includes("Unattributed"));
 assert.ok(activity.includes("Recent activity · text share"));
-assert.ok(activity.includes("100.0%"));
+assert.ok(activity.includes("100,0%"));
 assert.ok(activity.includes("Activity"));
 const estimatedNodes = render({
   ...base, breakdownSource: "rollout", attribution: "estimated", usageEstimated: true,
 }, true);
 const estimated = contents(estimatedNodes);
 assert.ok(estimated.includes("30%"));
-const mcpShare = estimatedNodes.find(node => node.props.children === "12.0%" && typeof node.props.style?.color === "string" && node.props.style.color.startsWith("color-mix"));
+const mcpShare = estimatedNodes.find(node => node.props.children === "12,0%" && typeof node.props.style?.color === "string" && node.props.style.color.startsWith("color-mix"));
 assert.match(mcpShare.props.style.color, /^color-mix\(in srgb, var\(--cb-65a998, /);
-assert.ok(estimatedNodes.some(node => node.type === "dd" && node.props.children[0] === "57,000 · " && node.props.children[1] === mcpShare));
+assert.ok(estimatedNodes.some(node => node.type === "dd" && node.props.children[0]?.props?.children === "57,000" && node.props.children[1] === mcpShare));
 assert.ok(estimated.includes("Session estimate"));
 assert.ok(estimated.includes("Prompt"));
 assert.ok(estimated.every(text => !/[≈=]/.test(text)));

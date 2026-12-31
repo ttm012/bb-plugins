@@ -114,6 +114,9 @@ const BREAKDOWN_SOURCES = {
   rollout: "Session log",
   vibe: "Vibe",
   inspector: "Inspector",
+  devin: "Devin",
+  gigacode: "GigaCode",
+  thread: "Thread",
 };
 
 function compactName(name: string) {
@@ -235,7 +238,8 @@ function formatCompactPercent(value: number) {
 const smallPercent = new Intl.NumberFormat("en", { maximumSignificantDigits: 1 });
 
 function formatPercent(value: number) {
-  return `${value > 0 && value < 0.1 ? smallPercent.format(value) : value.toFixed(1)}%`;
+  const text = value > 0 && value < 0.1 ? smallPercent.format(value) : value.toFixed(1);
+  return `${text.replace(".", ",")}%`;
 }
 
 function ColorSquare({ color }: { color: string }) {
@@ -277,7 +281,22 @@ function CompactContext({ threadId, usedPercent, blocked, onError }: {
         onError("Compaction is still running. Check the thread for updates.");
       }
     } catch {
-      if (!signal.aborted) onError("Couldn't compact context. Try again when the thread is idle.");
+      if (signal.aborted) return;
+      try {
+        await threads.send({
+          threadId,
+          mode: "queue-if-active",
+          input: [
+            {
+              type: "text",
+              text: "compact: compress the conversation context to the minimum in one pass — collapse all history into short notes",
+              mentions: [],
+            },
+          ],
+        });
+      } catch {
+        if (!signal.aborted) onError("Couldn't compact context. Try again when the thread is idle.");
+      }
     } finally {
       request.current = null;
       if (!signal.aborted) setBusy(false);
@@ -574,8 +593,8 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
         {...(measure ? {} : tipProps(tipText, bucket.name))}>
         <ColorSquare color={meta.color} />
         <span style={{ color: active ? meta.color : undefined }}>{label}</span>
-        <span className="tabular-nums text-muted-foreground">{formatCompact(bucket.tokens)}</span>
-        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 11, fontWeight: 400 }}>{formatPercent(bucket.percent)}</span>
+        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 13 }}>{formatCompact(bucket.tokens)}</span>
+        <span className="tabular-nums text-muted-foreground" style={{ fontSize: 11, fontWeight: 400, opacity: .8 }}>{formatPercent(bucket.percent)}</span>
       </span>
     );
   };
@@ -672,7 +691,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                   padding: 0, border: 0, background: "transparent", transform: "translate(-50%, -50%)", zIndex: 10 }}>
                 <span data-marker="" aria-hidden="true"
                   style={{ display: "block", position: "absolute", left: "50%", top: 5, bottom: 5, width: MARKER_WIDTH_PX,
-                    transform: "translateX(-50%)", backgroundColor: "var(--diff-removed, #df6973)", borderRadius: 1,
+                    transform: "translateX(-50%)", backgroundColor: "color-mix(in srgb, var(--diff-removed, #df6973) 60%, var(--muted-foreground))", borderRadius: 1,
                     boxShadow: "0 0 0 .5px var(--background)" }} />
               </button>
               <span aria-hidden="true"
@@ -694,7 +713,7 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                 </span>
               </span>
             </span>
-            <span ref={legendRef} className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75">
+            <span ref={legendRef} className="flex items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-foreground/75" style={{ columnGap: 18 }}>
               {visibleBucketsInLegend.map((bucket) => legendItem(bucket))}
               <button ref={moreRef} type="button" aria-expanded={showDetails}
                   aria-label={hiddenLabel ? `Context breakdown, ${hiddenLabel}` : "Context breakdown"} title={hiddenLabel} aria-controls={showDetails ? detailsId : undefined}
@@ -732,9 +751,9 @@ function ContextBar({ threadId, showCompact = false, compactBlocked = false }: {
                   return (
                     <div key={bucket.name} className="flex justify-between gap-2">
                       <dt className="flex items-center gap-1"><ColorSquare color={color} />{bucket.label && info?.breakdownSource === "bb" ? bucket.label : meta.label}</dt>
-                      <dd className="m-0 shrink-0 tabular-nums">
-                        {`${exactTokens.format(bucket.tokens)} · `}
-                        <span style={{ color: `color-mix(in srgb, ${color} 70%, var(--popover-foreground))` }}>{formatPercent(bucket.percent)}</span>
+                      <dd className="m-0 shrink-0 tabular-nums" style={{ display: "grid", gridTemplateColumns: "5em 3.5em", columnGap: 6 }}>
+                        <span style={{ textAlign: "right" }}>{exactTokens.format(bucket.tokens)}</span>
+                        <span style={{ textAlign: "right", color: `color-mix(in srgb, ${color} 70%, var(--popover-foreground))` }}>{formatPercent(bucket.percent)}</span>
                       </dd>
                     </div>
                   );

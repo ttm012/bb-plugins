@@ -53,6 +53,7 @@ const contextWindowSchema = z.object({
     cachedTokens: z.number().optional(),
     outputTokens: z.number().optional(),
     reasoningTokens: z.number().optional(),
+    cacheWriteTokens: z.number().optional(),
     buckets: z.array(bucketSchema),
   }).optional(),
   inputHistory: z.array(inputPointSchema).optional(),
@@ -1161,6 +1162,7 @@ export default async function plugin(bb: BbPluginApi) {
       const cached = number(last.cachedInputTokens);
       const output = number(last.outputTokens);
       const reasoning = number(last.reasoningOutputTokens);
+      const cacheWrite = number(last.cacheWriteInputTokens);
       const tokens = input === null ? null : cached !== null && cached > input ? input + cached : input;
       if (tokens === null || tokens <= 0) return null;
       const totalRaw = data?.tokenUsage?.total;
@@ -1176,6 +1178,7 @@ export default async function plugin(bb: BbPluginApi) {
           ...(cached !== null && cached <= tokens ? { cachedTokens: cached } : {}),
           ...(output !== null ? { outputTokens: output } : {}),
           ...(reasoning !== null ? { reasoningTokens: reasoning } : {}),
+          ...(cacheWrite !== null ? { cacheWriteTokens: cacheWrite } : {}),
         },
         ...(total === undefined ? {} : { total }),
       };

@@ -1,4 +1,4 @@
-**v0.2.9 · Public beta**
+**v0.3.0 · Public beta**
 
 Context Bar helps you see whether the current BB conversation has room for a large prompt or more files. The meter above the composer shows the percentage and tokens used on the left and the model window size on the right. The thin mark at 50% is a visual guide. The compact action appears from 45% when usage is available.
 

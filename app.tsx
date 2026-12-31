@@ -482,6 +482,16 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
                   </p>
                 </>
               )}
+              {latestInput?.cachedTokens !== undefined && latestInput.tokens > 0 && (
+                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                  Last call · {exactTokens.format(latestInput.cachedTokens)} of {exactTokens.format(latestInput.tokens)} cached ({formatPercent(latestInput.cachedTokens / latestInput.tokens * 100)})
+                </p>
+              )}
+              {latestInput?.cacheWriteTokens !== undefined && (
+                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
+                  Written to cache · {exactTokens.format(latestInput.cacheWriteTokens)}
+                </p>
+              )}
               <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
                 The prompt cache reuses an unchanged prefix between calls; a low hit rate means more tokens are processed fresh.
               </p>

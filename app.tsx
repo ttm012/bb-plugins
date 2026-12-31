@@ -278,6 +278,8 @@ const inputPanelStyles = `
   gap: 20px;
 }
 .context-turn-usage { border-left: 1px solid var(--border); padding-left: 16px }
+.context-cache-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 3.6em; column-gap: 8px; align-items: baseline }
+.context-cache-row > dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums }
 .context-input-chart { min-width: 0; height: 92px }
 @container (max-width: 500px) {
   .context-input-layout { grid-template-columns: minmax(0, 1fr); gap: 12px }
@@ -436,7 +438,7 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
           <p className="m-0 flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
             <span>Last turn</span><span className="text-muted-foreground">{lastTurnUsage.calls} {lastTurnUsage.calls === 1 ? "call" : "calls"}</span>
           </p>
-          <dl className="m-0 mt-2 flex flex-wrap items-start gap-x-5 gap-y-2">
+          <dl className="m-0 mt-2" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", columnGap: 16 }}>
             <div>
               <dt className="text-muted-foreground">Input</dt>
               <dd className="m-0 text-sm tabular-nums">{exactTokens.format(lastTurnUsage.inputTokens)}</dd>
@@ -472,29 +474,36 @@ function ModelInput({ info }: { info: ContextWindowInfo }) {
               <div className="mt-1" style={{ height: 4, borderRadius: 2, background: "var(--border)", overflow: "hidden" }}>
                 <div style={{ width: `${cacheRate * 100}%`, height: "100%", background: cacheColor(cacheRate) }} />
               </div>
-              {cachedTokens !== null && inputTokens > 0 && uncachedTokens !== null && (
-                <>
-                  <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                    {exactTokens.format(cachedTokens)} of {exactTokens.format(inputTokens)} input tokens reused
-                  </p>
-                  <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                    {exactTokens.format(uncachedTokens)} uncached · {formatPercent(uncachedTokens / inputTokens * 100)} processed fresh
-                  </p>
-                </>
-              )}
-              {latestInput?.cachedTokens !== undefined && latestInput.tokens > 0 && (
-                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                  Last call · {exactTokens.format(latestInput.cachedTokens)} of {exactTokens.format(latestInput.tokens)} cached ({formatPercent(latestInput.cachedTokens / latestInput.tokens * 100)})
-                </p>
-              )}
-              {latestInput?.cacheWriteTokens !== undefined && (
-                <p className="m-0 mt-1 text-muted-foreground tabular-nums" style={{ fontSize: 11 }}>
-                  Written to cache · {exactTokens.format(latestInput.cacheWriteTokens)}
-                </p>
-              )}
-              <p className="m-0 mt-2 text-muted-foreground" style={{ fontSize: 11 }}>
-                The prompt cache reuses an unchanged prefix between calls; a low hit rate means more tokens are processed fresh.
-              </p>
+              <dl className="m-0 mt-2 space-y-1">
+                {cachedTokens !== null && inputTokens > 0 && uncachedTokens !== null && (
+                  <>
+                    <div className="context-cache-row">
+                      <dt className="text-muted-foreground">Reused</dt>
+                      <dd>{exactTokens.format(cachedTokens)}</dd>
+                      <dd>{formatPercent(cachedTokens / inputTokens * 100)}</dd>
+                    </div>
+                    <div className="context-cache-row">
+                      <dt className="text-muted-foreground">Uncached</dt>
+                      <dd>{exactTokens.format(uncachedTokens)}</dd>
+                      <dd>{formatPercent(uncachedTokens / inputTokens * 100)}</dd>
+                    </div>
+                  </>
+                )}
+                {latestInput?.cachedTokens !== undefined && latestInput.tokens > 0 && (
+                  <div className="context-cache-row">
+                    <dt className="text-muted-foreground">Last call</dt>
+                    <dd>{exactTokens.format(latestInput.cachedTokens)}</dd>
+                    <dd>{formatPercent(latestInput.cachedTokens / latestInput.tokens * 100)}</dd>
+                  </div>
+                )}
+                {latestInput?.cacheWriteTokens !== undefined && (
+                  <div className="context-cache-row">
+                    <dt className="text-muted-foreground">Written</dt>
+                    <dd>{exactTokens.format(latestInput.cacheWriteTokens)}</dd>
+                    <dd />
+                  </div>
+                )}
+              </dl>
             </div>
           )}
         </section>
